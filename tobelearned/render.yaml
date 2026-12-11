@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: tobelearned
+    runtime: docker
+    plan: free            # free tier: no disk; GitHub auto-restore keeps your data
+    healthCheckPath: /api/health/
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"
+      - key: ALLOWED_HOSTS
+        value: ".onrender.com"
+      - key: DB_DIR
+        value: /data
+      - key: GITHUB_BACKUP_REPO
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+      - key: BACKUP_CRON_SECRET
+        generateValue: true
+    # Paid plans only: uncomment for a persistent disk, and set plan: starter
+    # disk:
+    #   name: data
+    #   mountPath: /data
+    #   sizeGB: 1
