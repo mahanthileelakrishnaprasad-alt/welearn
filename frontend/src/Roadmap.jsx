@@ -11,8 +11,8 @@ const PILL = { TO_LEARN: "Pending", TO_MASTER: "In progress", ALREADY_LEARNED: "
 function TopicNode({ data }) {
   const c = STATUS[data.status].color, pct = PCT[data.status];
   return (
-    <div style={{ borderColor: c + "99", boxShadow: `0 0 18px -8px ${c}` }}
-      className="min-w-40 rounded-xl border bg-[#11141D] px-4 py-3 text-sm">
+    <div style={{ borderColor: c, boxShadow: `0 0 20px -6px ${c}`, "--g": c }}
+      className={`min-w-40 rounded-xl border bg-[#11141D] px-4 py-3 text-sm ${data.status === "TO_MASTER" ? "node-live" : ""}`}>
       <Handle type="target" position={Position.Top} />
       <div className="mb-1.5 font-semibold">{data.label}</div>
       {pct > 0 && <div className="mb-1.5 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full" style={{ width: pct + "%", background: c }} /></div>}

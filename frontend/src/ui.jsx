@@ -1,3 +1,4 @@
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { createContext, useCallback, useContext, useEffect, useRef } from "react";
 import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { SortableContext, arrayMove, rectSortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
@@ -10,6 +11,7 @@ export const STATUS = {
   ALREADY_LEARNED: { label: "Already Learned", color: "var(--ALREADY_LEARNED)" },
 };
 export function Modal({ title, onClose, children }) {
+  useBackClose(onClose);
   return (
     <div className="fixed inset-0 z-50 grid place-items-center fade-in bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
       <div className="panel pop max-h-[90vh] w-full max-w-md overflow-y-auto p-5" onMouseDown={(e) => e.stopPropagation()}>
@@ -105,4 +107,42 @@ export function Sortable({ id, as: Tag = "div", disabled, className = "", style,
       {children}
     </Tag>
   );
+}
+
+// ---- back button: overlays become real history steps ----
+// Drawer / roadmap live in the URL (?t=3, ?map=1): back closes them one step at a time.
+export function useOverlayParam(key) {
+  const [sp, setSp] = useSearchParams();
+  const loc = useLocation();
+  const nav = useNavigate();
+  const edit = (fn) => setSp((p) => { const n = new URLSearchParams(p); fn(n); return n; }, { state: { ov: key } });
+  const open = (v) => edit((n) => n.set(key, v));
+  const close = () => {
+    if (loc.state?.ov === key) nav(-1);
+    else setSp((p) => { const n = new URLSearchParams(p); n.delete(key); return n; }, { replace: true });
+  };
+  return [sp.get(key), open, close];
+}
+// Modals: push a history entry while open; back closes only the top-most modal.
+const stack = [];
+let skip = 0;
+if (typeof window !== "undefined") {
+  window.addEventListener("popstate", () => {
+    if (skip > 0) { skip--; return; }
+    const h = stack.pop(); if (h) h();
+  });
+}
+function useBackClose(onClose) {
+  const ref = useRef(onClose); ref.current = onClose;
+  useEffect(() => {
+    const h = () => ref.current();
+    window.history.pushState({ ...window.history.state, __ov: 1 }, "");
+    stack.push(h);
+    return () => {
+      const i = stack.indexOf(h);
+      if (i < 0) return;
+      stack.splice(i, 1);
+      if (window.history.state?.__ov) { skip++; window.history.back(); }
+    };
+  }, []);
 }

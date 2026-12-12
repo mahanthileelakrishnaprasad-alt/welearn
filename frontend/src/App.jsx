@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, Navigate, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BookOpen, GripVertical, CloudUpload, Expand, LayoutGrid, LogOut, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import { api, tok } from "./api";
-import { Field, ICONS, Modal, Sortable, SortableList, STATUS, useToast } from "./ui.jsx";
+import { Field, ICONS, Modal, Sortable, SortableList, STATUS, useOverlayParam, useToast } from "./ui.jsx";
 import Workspace from "./Workspace.jsx";
 
 const Guard = ({ children }) => (tok.get() ? children : <Navigate to="/login" replace />);
@@ -24,7 +24,7 @@ function Auth() {
   return (
     <div className="grid min-h-screen place-items-center p-4">
       <form onSubmit={submit} className="card w-full max-w-sm p-6">
-        <h1 className="mb-1 text-3xl font-extrabold">WeLearn</h1>
+        <h1 className="shine-text mb-1 text-3xl font-extrabold">WeLearn</h1>
         <p className="mb-5 text-[var(--mute)]">{mode === "login" ? "Sign in to pick up where you left off." : "Create your learning space."}</p>
         <Field label="Username"><input className="input" value={f.username} onChange={set("username")} required /></Field>
         {mode === "register" && <Field label="Email"><input className="input" type="email" value={f.email} onChange={set("email")} /></Field>}
@@ -48,9 +48,9 @@ function Welcome() {
   return (
     <div className="grid min-h-screen place-items-center p-4 text-center">
       <div>
-        <h1 className="text-5xl font-extrabold">Welcome back{me ? `, ${me.username}` : ""}.</h1>
+        <h1 className="shine-text text-5xl font-extrabold">Welcome back{me ? `, ${me.username}` : ""}.</h1>
         <div className="my-8 flex flex-wrap justify-center gap-4">
-          {stats.map(([l, n]) => <div key={l} className="card min-w-40 p-4"><div className="text-4xl font-extrabold">{n}</div><div className="text-sm text-[var(--mute)]">{l}</div></div>)}
+          {stats.map(([l, n], i) => <div key={l} className="neon-card rise min-w-40 p-4" style={{ "--c": ["#38BDF8", "#34D399", "#A78BFA"][i], animationDelay: `${i * 90}ms` }}><div className="text-4xl font-extrabold">{n}</div><div className="text-sm text-[var(--mute)]">{l}</div></div>)}
         </div>
         <Link to="/dashboard" className="btn btn-primary inline-block !px-8 !py-3 text-lg">Move to Learn</Link>
       </div>
@@ -103,7 +103,7 @@ function Ring({ pct, color }) {
   const r = 38, c = 2 * Math.PI * r;
   return (
     <div className="relative mx-auto h-28 w-28">
-      <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" style={{ filter: `drop-shadow(0 0 6px ${color})` }}>
+      <svg viewBox="0 0 100 100" className="h-full w-full -rotate-90" style={{ filter: `drop-shadow(0 0 10px ${color})` }}>
         <circle cx="50" cy="50" r={r} fill="none" stroke="#ffffff14" strokeWidth="8" />
         <circle cx="50" cy="50" r={r} fill="none" stroke={color} strokeWidth="8" strokeLinecap="round"
           strokeDasharray={c} strokeDashoffset={c * (1 - pct / 100)} style={{ transition: "stroke-dashoffset .6s" }} />
@@ -126,7 +126,7 @@ function Shell({ children, search, setSearch, right }) {
       </aside>
       <div className="min-w-0 flex-1 pb-20 sm:pb-0">
         <header className="flex items-center gap-3 border-b border-white/[0.06] px-4 py-3 sm:px-5">
-          <Link to="/dashboard" className="flex items-center gap-2 text-xl font-extrabold"><span className="text-[#22D3EE]">We</span>Learn</Link>
+          <Link to="/dashboard" className="flex items-center gap-2 text-xl font-extrabold"><span className="shine-text">We</span>Learn</Link>
           {setSearch && (
             <div className="relative mx-auto w-full max-w-md flex-1">
               <Search size={15} className="absolute left-3 top-3 text-[var(--mute)]" />
@@ -175,7 +175,8 @@ function Dashboard() {
   const nav = useNavigate();
   const [techs, setTechs] = useState([]);
   const [modal, setModal] = useState(null);
-  const [drawer, setDrawer] = useState(null);
+  const [dId, openDrawer, closeDrawer] = useOverlayParam("t");
+  const drawer = techs.find((t) => String(t.id) === dId);
   const [search, setSearch] = useState("");
   const toast = useToast();
   const load = useCallback(() => api.get("/technologies/").then(setTechs), []);
@@ -196,7 +197,7 @@ function Dashboard() {
         </div>
         <SortableList ids={shown.map((t) => t.id)} onReorder={reorderTechs} strategy="grid">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {shown.map((t) => {
+          {shown.map((t, idx) => {
             const Icon = ICONS[t.icon_name] || ICONS.Code2;
             const { TO_LEARN: a, TO_MASTER: b, ALREADY_LEARNED: c } = t.counts;
             const total = a + b + c, pct = total ? Math.round((c / total) * 100) : 0;
@@ -204,7 +205,7 @@ function Dashboard() {
             const sc = state === "NOT STARTED" ? "#64748B" : t.accent_color;
             const ib = "btn !min-h-0 !p-1.5 border-transparent bg-white/5 hover:bg-white/10";
             return (
-              <Sortable key={t.id} id={t.id} disabled={!!search} className="neon-card group relative cursor-pointer p-4" style={{ "--c": t.accent_color }} onClick={() => setDrawer(t)}>
+              <Sortable key={t.id} id={t.id} disabled={!!search} className="neon-card rise group relative cursor-pointer p-4" style={{ "--c": t.accent_color, animationDelay: `${idx * 60}ms` }} onClick={() => openDrawer(t.id)}>
                 <GripVertical size={14} className="absolute left-1 top-1.5 text-slate-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100" />
                 <div className="mb-3 flex items-center gap-2">
                   <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg" style={{ background: t.accent_color + "1f", color: t.accent_color }}><Icon size={16} /></span>
@@ -231,12 +232,12 @@ function Dashboard() {
       </div>
       {modal && <Modal title={modal.id ? "Edit technology" : "Add technology / course"} onClose={() => setModal(null)}><TechForm initial={modal} onDone={() => { setModal(null); toast("Technology saved"); load(); }} /></Modal>}
       {drawer && (
-        <div className="fade-in fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" onClick={() => { setDrawer(null); load(); }}>
+        <div className="fade-in fixed inset-0 z-40 bg-black/60 backdrop-blur-sm" onClick={() => { closeDrawer(); load(); }}>
           <aside className="panel slide-in absolute right-0 top-0 h-full w-full max-w-2xl overflow-y-auto !rounded-none sm:!rounded-l-2xl p-5" style={{ "--c": drawer.accent_color }} onClick={(e) => e.stopPropagation()}>
             <div className="mb-4 flex items-center gap-2">
               <div className="min-w-0 flex-1"><p className="font-mono text-[10px] uppercase tracking-[.2em] text-[var(--mute)]">Learning Roadmap</p><h2 className="truncate text-xl font-extrabold">{drawer.name}</h2></div>
               <button className="btn !p-1.5" aria-label="Open full screen" onClick={() => nav(`/tech/${drawer.id}`)}><Expand size={16} /></button>
-              <button className="btn !p-1.5" aria-label="Close" onClick={() => { setDrawer(null); load(); }}><X size={16} /></button>
+              <button className="btn !p-1.5" aria-label="Close" onClick={() => { closeDrawer(); load(); }}><X size={16} /></button>
             </div>
             <Workspace techId={drawer.id} title={drawer.name} onChange={load} />
           </aside>

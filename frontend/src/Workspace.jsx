@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, GripVertical, Inbox, Pencil, Plus, Search } from "lucide-react";
 import { api } from "./api";
-import { Modal, Sortable, SortableList, STATUS, TopicForm, useToast } from "./ui.jsx";
+import { Modal, Sortable, SortableList, STATUS, TopicForm, useOverlayParam, useToast } from "./ui.jsx";
 import Roadmap from "./Roadmap.jsx";
 
 const MOVE = { TO_LEARN: [ArrowLeft, "Move to To Learn"], TO_MASTER: [ArrowRight, "Move to To Master"], ALREADY_LEARNED: [CheckCircle2, "Mark as Already Learned"] };
@@ -76,14 +76,15 @@ function TopicList({ techId, status, onChange, highlightId }) {
 export default function Workspace({ techId, title, onChange, initialStatus, highlightId }) {
   const tabs = [...Object.keys(STATUS), "ROADMAP"];
   const [tab, setTab] = useState(STATUS[initialStatus] ? initialStatus : "TO_LEARN");
-  const [map, setMap] = useState(false);
+  const [mapV, openMap, closeMap] = useOverlayParam("map");
+  const map = !!mapV;
   return (
     <div>
       <div className="scrollbar-none mb-4 flex gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap border-b border-white/10">
         {tabs.map((k) => {
           const on = k === "ROADMAP" ? map : tab === k, col = STATUS[k]?.color ?? "#38BDF8";
           return (
-            <button key={k} onClick={() => (k === "ROADMAP" ? setMap(true) : setTab(k))}
+            <button key={k} onClick={() => (k === "ROADMAP" ? openMap("1") : setTab(k))}
               className="-mb-px px-3 py-2 text-sm font-semibold transition-colors"
               style={{ borderBottom: `2px solid ${on ? col : "transparent"}`, textShadow: on ? `0 0 14px ${col}88` : "none", color: on ? "var(--ink)" : "var(--mute)" }}>
               {k === "ROADMAP" ? "Roadmap" : STATUS[k].label}
@@ -92,7 +93,7 @@ export default function Workspace({ techId, title, onChange, initialStatus, high
         })}
       </div>
       <TopicList key={tab} techId={techId} status={tab} onChange={onChange} highlightId={highlightId} />
-      {map && <Roadmap techId={techId} title={title} onClose={() => setMap(false)} />}
+      {map && <Roadmap techId={techId} title={title} onClose={closeMap} />}
     </div>
   );
 }
