@@ -1,3 +1,7 @@
+import { createContext, useCallback, useContext, useEffect, useRef } from "react";
+import { DndContext, MouseSensor, TouchSensor, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
+import { SortableContext, arrayMove, rectSortingStrategy, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import { X, Code2, Database, Atom, Server, Terminal, BookOpen } from "lucide-react";
 export const ICONS = { Code2, Database, Atom, Server, Terminal, BookOpen };
 export const STATUS = {
@@ -7,8 +11,8 @@ export const STATUS = {
 };
 export function Modal({ title, onClose, children }) {
   return (
-    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onMouseDown={onClose}>
-      <div className="card w-full max-w-md p-5" onMouseDown={(e) => e.stopPropagation()}>
+    <div className="fixed inset-0 z-50 grid place-items-center fade-in bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
+      <div className="panel pop max-h-[90vh] w-full max-w-md overflow-y-auto p-5" onMouseDown={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-semibold">{title}</h3>
           <button className="btn !p-1" onClick={onClose} aria-label="Close"><X size={16} /></button>
@@ -44,5 +48,61 @@ export function TopicForm({ initial, onSave, onDelete, saveLabel = "Save topic" 
         <button className="btn btn-primary" disabled={!f.title.trim()} onClick={() => onSave(f)}>{saveLabel}</button>
       </div>
     </div>
+  );
+}
+
+// ---- toasts ----
+const ToastCtx = createContext(() => {});
+export const useToast = () => useContext(ToastCtx);
+export function ToastProvider({ children }) {
+  const [list, setList] = useState([]);
+  const push = useCallback((msg, kind = "ok") => {
+    const id = Math.random();
+    setList((l) => [...l, { id, msg, kind }]);
+    setTimeout(() => setList((l) => l.filter((x) => x.id !== id)), 3200);
+  }, []);
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="pointer-events-none fixed bottom-20 right-4 z-[60] flex flex-col gap-2 sm:bottom-4" role="status">
+        {list.map((t) => (
+          <div key={t.id} className="glass pop px-4 py-2.5 text-sm" style={{ borderColor: t.kind === "err" ? "#F87171" : "#34D399", boxShadow: `0 0 18px -8px ${t.kind === "err" ? "#F87171" : "#34D399"}` }}>
+            {t.msg}
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+
+// ---- touch-and-hold / click-and-drag reordering ----
+export function SortableList({ ids, onReorder, strategy = "list", children }) {
+  const sensors = useSensors(
+    useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }));
+  const end = ({ active, over }) => {
+    if (!over || active.id === over.id) return;
+    onReorder(arrayMove(ids, ids.indexOf(active.id), ids.indexOf(over.id)));
+  };
+  return (
+    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={end}>
+      <SortableContext items={ids} strategy={strategy === "grid" ? rectSortingStrategy : verticalListSortingStrategy}>{children}</SortableContext>
+    </DndContext>
+  );
+}
+export function Sortable({ id, as: Tag = "div", disabled, className = "", style, onClick, children }) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id, disabled });
+  const dragged = useRef(false), endAt = useRef(0);
+  useEffect(() => {
+    if (isDragging) dragged.current = true;
+    else if (dragged.current) { dragged.current = false; endAt.current = Date.now(); }
+  }, [isDragging]);
+  return (
+    <Tag ref={setNodeRef} data-sid={id} {...attributes} {...listeners} role={Tag === "li" ? "listitem" : attributes.role}
+      className={`select-none ${className} ${isDragging ? "ring-2 ring-[#22D3EE]/60" : ""}`}
+      style={{ ...style, transform: CSS.Transform.toString(transform), transition, zIndex: isDragging ? 30 : undefined, opacity: isDragging ? 0.9 : 1, WebkitTouchCallout: "none" }}
+      onClick={(e) => { if (Date.now() - endAt.current < 300) return; onClick?.(e); }}>
+      {children}
+    </Tag>
   );
 }

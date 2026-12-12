@@ -13,6 +13,7 @@ urlpatterns = [
     path("auth/refresh/", TokenRefreshView.as_view()),
     path("auth/me/", v.MeView.as_view()),
     path("technologies/<int:tech_id>/topics/", v.TopicViewSet.as_view(L)),
+    path("technologies/<int:tech_id>/topics/reorder/", v.ReorderTopicsView.as_view()),
     path("technologies/<int:tech_id>/topics/<int:pk>/", v.TopicViewSet.as_view(D)),
     path("technologies/<int:tech_id>/connections/", v.ConnectionViewSet.as_view(L)),
     path("technologies/<int:tech_id>/connections/<int:pk>/", v.ConnectionViewSet.as_view({"delete": "destroy"})),

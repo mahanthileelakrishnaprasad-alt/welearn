@@ -4,6 +4,7 @@ from django.contrib.auth.models import User
 from django.db.models import Max
 from django.shortcuts import get_object_or_404
 from rest_framework import generics, viewsets
+from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -24,6 +25,19 @@ class MeView(APIView):
         return Response({"id": request.user.id, "username": request.user.username, "email": request.user.email})
 
 
+def apply_order(qs, ids, dense=False):
+    """Give the listed objects the new sequence, reusing their existing order slots
+    so objects outside the list (other statuses) keep their relative place."""
+    objs = {o.id: o for o in qs.filter(id__in=ids)}
+    ids = [i for i in ids if i in objs]
+    slots = sorted(o.order for o in objs.values())
+    if dense or len(set(slots)) != len(slots):
+        slots = list(range(len(ids)))
+    for slot, i in zip(slots, ids):
+        objs[i].order = slot
+    type(next(iter(objs.values()))).objects.bulk_update(objs.values(), ["order"]) if objs else None
+
+
 class TechnologyViewSet(viewsets.ModelViewSet):
     serializer_class = TechnologySerializer
 
@@ -31,7 +45,13 @@ class TechnologyViewSet(viewsets.ModelViewSet):
         return Technology.objects.filter(user=self.request.user).prefetch_related("topics")
 
     def perform_create(self, s):
-        s.save(user=self.request.user)
+        m = Technology.objects.filter(user=self.request.user).aggregate(m=Max("order"))["m"] or 0
+        s.save(user=self.request.user, order=m + 1)
+
+    @action(detail=False, methods=["post"])
+    def reorder(self, request):
+        apply_order(self.get_queryset(), request.data.get("ids", []), dense=True)
+        return Response({"ok": True})
 
 
 class TechScoped:
@@ -49,6 +69,12 @@ class TopicViewSet(TechScoped, viewsets.ModelViewSet):
     def perform_create(self, s):
         t = self.tech()
         s.save(technology=t, order=(t.topics.aggregate(m=Max("order"))["m"] or 0) + 1)
+
+
+class ReorderTopicsView(TechScoped, APIView):
+    def post(self, request, tech_id):
+        apply_order(Topic.objects.filter(technology=self.tech()), request.data.get("ids", []))
+        return Response({"ok": True})
 
 
 class ConnectionViewSet(TechScoped, viewsets.ModelViewSet):

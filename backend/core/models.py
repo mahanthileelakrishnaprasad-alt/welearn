@@ -11,9 +11,10 @@ class Technology(models.Model):
     accent_color = models.CharField(max_length=9, default="#38bdf8")
     description = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    order = models.IntegerField(default=0)
 
     class Meta:
-        ordering = ["created_at"]
+        ordering = ["order", "created_at"]
 
     def save(self, *a, **kw):
         self.slug = slugify(self.name)

@@ -58,9 +58,3 @@ Free tier note: data written after the last backup is lost if the service restar
 - **Backup fails with `git clone` error:** check the repo name, token expiry, and that the token has Contents read/write on that repo.
 - **`database is locked`:** keep Gunicorn workers at 2 (SQLite allows one writer); the backup uses SQLite's backup API, so it is lock-safe.
 - **CSRF/400 on Render:** include `.onrender.com` in `ALLOWED_HOSTS`.
-
-
-git init && git add . && git commit -m "WeLearn"
-git branch -M main
-git remote add origin https://github.com/mahanthileelakrishnaprasad-alt/welearn
-git push -u origin main

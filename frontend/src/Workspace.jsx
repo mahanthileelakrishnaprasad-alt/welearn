@@ -1,16 +1,33 @@
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Search } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, CheckCircle2, GripVertical, Inbox, Pencil, Plus, Search } from "lucide-react";
 import { api } from "./api";
-import { Modal, STATUS, TopicForm } from "./ui.jsx";
+import { Modal, Sortable, SortableList, STATUS, TopicForm, useToast } from "./ui.jsx";
 import Roadmap from "./Roadmap.jsx";
 
-function TopicList({ techId, status, onChange }) {
+const MOVE = { TO_LEARN: [ArrowLeft, "Move to To Learn"], TO_MASTER: [ArrowRight, "Move to To Master"], ALREADY_LEARNED: [CheckCircle2, "Mark as Already Learned"] };
+const ib = "btn !min-h-0 !p-1.5 border-transparent bg-white/5 hover:bg-white/10";
+
+function TopicList({ techId, status, onChange, highlightId }) {
   const [topics, setTopics] = useState([]);
   const [q, setQ] = useState("");
   const [modal, setModal] = useState(null);
+  const [hl, setHl] = useState(null);
+  const seen = useRef(false);
+  const toast = useToast();
   const base = `/technologies/${techId}/topics/`;
   const load = useCallback(() => api.get(base).then(setTopics), [base]);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (seen.current || !highlightId || !topics.some((t) => String(t.id) === String(highlightId) && t.status === status)) return;
+    seen.current = true; setHl(highlightId);
+    setTimeout(() => document.querySelector(`[data-sid="${highlightId}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+    setTimeout(() => setHl(null), 2600);
+  }, [topics, highlightId, status]);
+  const reorder = async (ids) => {
+    setTopics((prev) => { const m = new Map(prev.map((t) => [t.id, t])); const it = ids.values();
+      return prev.map((t) => (t.status === status ? m.get(it.next().value) : t)); });
+    try { await api.post(`${base}reorder/`, { ids }); } catch (e) { toast(e.message, "err"); load(); }
+  };
   const done = () => { setModal(null); load(); onChange?.(); };
   const rows = topics.filter((t) => t.status === status && t.title.toLowerCase().includes(q.toLowerCase()));
   return (
@@ -22,48 +39,60 @@ function TopicList({ techId, status, onChange }) {
         </div>
         <button className="btn btn-primary flex items-center gap-1" onClick={() => setModal({})}><Plus size={16} /> Add topic</button>
       </div>
-      {rows.length === 0 && <p className="py-8 text-center text-[var(--mute)]">Nothing here yet. Add a topic to get started.</p>}
-      <ul className="space-y-2">
-        {rows.map((t) => (
-          <li key={t.id} className="card flex flex-wrap items-center gap-2 p-3">
-            <div className="min-w-0 flex-1">
-              <div className="font-semibold">{t.title}</div>
-              {t.short_definition && <div className="text-sm text-[var(--mute)]">{t.short_definition}</div>}
-            </div>
-            {Object.entries(STATUS).filter(([k]) => k !== status).map(([k, v]) => (
-              <button key={k} className="btn !px-2 !py-1 text-xs" style={{ color: v.color }}
-                onClick={async () => { await api.patch(`${base}${t.id}/`, { status: k }); done(); }}>Move to {v.label}</button>
-            ))}
-            <button className="btn !px-2 !py-1 text-xs" onClick={() => setModal(t)}>Edit</button>
-          </li>
-        ))}
-      </ul>
+      {rows.length === 0 && <div className="grid place-items-center gap-2 rounded-xl border border-dashed border-white/10 py-10 text-center text-[var(--mute)]"><Inbox size={28} /><span>Nothing here yet. Add a topic to get started.</span></div>}
+      <SortableList ids={rows.map((r) => r.id)} onReorder={reorder}>
+        <ul className="space-y-2">
+          {rows.map((t) => (
+            <Sortable as="li" key={t.id} id={t.id} disabled={!!q}
+              className={`card group relative flex items-center gap-2 p-3 pl-6 transition ${String(hl) === String(t.id) ? "!border-cyan-400/70" : "hover:border-white/15"}`}>
+              <GripVertical size={14} className="absolute left-1.5 top-1/2 -translate-y-1/2 text-slate-500 opacity-60 sm:opacity-0 sm:group-hover:opacity-100" />
+              <div className="min-w-0 flex-1">
+                <div className="line-clamp-2 break-words font-semibold leading-snug" title={t.title}>{t.title}</div>
+                {t.short_definition && <div className="truncate text-sm text-[var(--mute)]" title={t.short_definition}>{t.short_definition}</div>}
+              </div>
+              <div className="flex shrink-0 gap-1">
+                {Object.entries(STATUS).filter(([k]) => k !== status).map(([k, v]) => {
+                  const [I, label] = MOVE[k];
+                  return <button key={k} className={ib} title={label} aria-label={label} style={{ color: v.color }}
+                    onClick={async () => { await api.patch(`${base}${t.id}/`, { status: k }); toast(`Moved to ${v.label}`); done(); }}><I size={15} /></button>;
+                })}
+                <button className={ib} title="Edit topic" aria-label="Edit topic" onClick={() => setModal(t)}><Pencil size={15} /></button>
+              </div>
+            </Sortable>
+          ))}
+        </ul>
+      </SortableList>
       {modal && (
         <Modal title={modal.id ? "Edit topic" : "Add topic"} onClose={() => setModal(null)}>
           <TopicForm initial={modal.id ? modal : { status }}
-            onSave={async (f) => { modal.id ? await api.patch(`${base}${modal.id}/`, f) : await api.post(base, f); done(); }}
-            onDelete={modal.id && (async () => { await api.del(`${base}${modal.id}/`); done(); })} />
+            onSave={async (f) => { modal.id ? await api.patch(`${base}${modal.id}/`, f) : await api.post(base, f); toast(modal.id ? "Topic updated" : "Topic added"); done(); }}
+            onDelete={modal.id && (async () => { await api.del(`${base}${modal.id}/`); toast("Topic deleted"); done(); })} />
         </Modal>
       )}
     </div>
   );
 }
 
-export default function Workspace({ techId, compact, onChange }) {
+export default function Workspace({ techId, title, onChange, initialStatus, highlightId }) {
   const tabs = [...Object.keys(STATUS), "ROADMAP"];
-  const [tab, setTab] = useState("TO_LEARN");
+  const [tab, setTab] = useState(STATUS[initialStatus] ? initialStatus : "TO_LEARN");
+  const [map, setMap] = useState(false);
   return (
     <div>
-      <div className="mb-4 flex flex-wrap gap-1 border-b border-[var(--edge)]">
-        {tabs.map((k) => (
-          <button key={k} onClick={() => setTab(k)} className="-mb-px px-3 py-2 text-sm font-semibold"
-            style={{ borderBottom: `2px solid ${tab === k ? (STATUS[k]?.color ?? "#38bdf8") : "transparent"}`,
-                     color: tab === k ? "var(--ink)" : "var(--mute)" }}>
-            {k === "ROADMAP" ? "Roadmap" : STATUS[k].label}
-          </button>
-        ))}
+      <div className="scrollbar-none mb-4 flex gap-1 overflow-x-auto overflow-y-hidden whitespace-nowrap border-b border-white/10">
+        {tabs.map((k) => {
+          const on = k === "ROADMAP" ? map : tab === k, col = STATUS[k]?.color ?? "#38BDF8";
+          return (
+            <button key={k} onClick={() => (k === "ROADMAP" ? setMap(true) : setTab(k))}
+              className="-mb-px px-3 py-2 text-sm font-semibold transition-colors"
+              style={{ borderBottom: `2px solid ${on ? col : "transparent"}`, textShadow: on ? `0 0 14px ${col}88` : "none", color: on ? "var(--ink)" : "var(--mute)" }}>
+              {k === "ROADMAP" ? "Roadmap" : STATUS[k].label}
+            </button>
+          );
+        })}
       </div>
-      {tab === "ROADMAP" ? <Roadmap techId={techId} /> : <TopicList key={tab} techId={techId} status={tab} onChange={onChange} />}
+      <TopicList key={tab} techId={techId} status={tab} onChange={onChange} highlightId={highlightId} />
+      {map && <Roadmap techId={techId} title={title} onClose={() => setMap(false)} />}
     </div>
   );
 }
