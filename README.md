@@ -58,3 +58,18 @@ Free tier note: data written after the last backup is lost if the service restar
 - **Backup fails with `git clone` error:** check the repo name, token expiry, and that the token has Contents read/write on that repo.
 - **`database is locked`:** keep Gunicorn workers at 2 (SQLite allows one writer); the backup uses SQLite's backup API, so it is lock-safe.
 - **CSRF/400 on Render:** include `.onrender.com` in `ALLOWED_HOSTS`.
+
+## What's New in v2.0 (Hybrid Roadmap & Mobile Studio)
+- **Outline | Map Dual View:** Defaults to collapsible Outline Mode on phones (`< 768px`) with branch progress badges (`3/7`) and Map Mode on desktop, staying 100% synced.
+- **Single Hybrid Map Canvas:** Mix Top-Down Trees, Left-to-Right Flows, Vertical Timeline Spines (trunk + junction dots), Multi-Branches, and Radial Mind-Map Hubs inside a single roadmap via 4-side handles and the `+` Spawn & Arrange Branch menu.
+- **Per-Link & Default Styles:** Switch between Curved, Step (right-angle), and Straight connectors, toggle Animated Dashed lines, and double-click any edge to add/edit labels.
+- **Docked Notes Panel & Mobile Bottom Sheet:** 400px right-side panel on desktop / 85vh bottom sheet on mobile with `Write | Preview` Markdown, syntax-highlighted code blocks, debounced auto-save, and a dedicated `Resources` link manager.
+- **Power Study Features:** `Tab`/`Enter` mind-map shortcuts, Drag-to-Spawn, `Shift+Drag` subtree moves, collapsible `+N` branches, `Ctrl+K` quick search, `Ctrl+Z`/`Ctrl+Y` Undo/Redo, Markdown Outline Import/Export (`.md`), `?` shortcut cheat-sheet, and mobile Pan-Lock + Tap-to-Connect.
+- **Database Migration:** Includes additive migration `0003_roadmap_hybrid_fields.py` (automatically applied by `entrypoint.sh` on startup; 100% compatible with existing GitHub SQLite backups).
+
+## What's New in v2.1 (Studio Polish, Subtree Drag & Multi-Parent DAG)
+- **Move Parent + Children Together by Default:** Dragging any parent node automatically moves all of its child and descendant nodes while preserving their exact relative positions (hold `Alt` or toggle `Move With Children` off to move a single node independently).
+- **Touchpad Gestures:** Two-finger trackpad scroll pans freely across the canvas (`panOnScroll` free mode), while two-finger pinch smoothly zooms in and out.
+- **Luminous Gradient Cables & Blueprint Map Canvas:** Dual-layer neon SVG gradient cables transition from parent status color to child status color with traveling energy pulse beads, set over a deep-space studio blueprint grid + dot matrix backdrop.
+- **Direct Add Topic Dialog & Multi-Parent Linking:** Clicking `+ Add Node`, `+ Add Child`, `+ Timeline Step`, or Drag-to-Spawn opens a details dialog immediately with multi-parent selection so any topic can connect from multiple parent nodes (also editable anytime inside the Notes Panel).
+- **Premium Studio UI Overhaul:** Redesigned Login/Register showcase screen, Welcome Back launchpad with atmospheric background & quick-jump pills, and an executive Dashboard with a 4-column KPI strip, proportional mastery bars, and 1-click Map launch buttons.

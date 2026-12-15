@@ -24,27 +24,37 @@ class TechnologySerializer(serializers.ModelSerializer):
 
     def get_counts(self, obj):
         c = {"TO_LEARN": 0, "TO_MASTER": 0, "ALREADY_LEARNED": 0}
-        for s in obj.topics.values_list("status", flat=True):
-            c[s] += 1
+        for t in obj.topics.all():  # uses the prefetched rows: no extra query per technology
+            if t.status in c:
+                c[t.status] += 1
         return c
 
 
 class TopicSerializer(serializers.ModelSerializer):
     class Meta:
         model = Topic
-        fields = ["id", "title", "status", "short_definition", "detailed_notes",
-                  "position_x", "position_y", "order", "updated_at"]
+        fields = [
+            "id", "title", "status", "short_definition", "detailed_notes",
+            "position_x", "position_y", "node_style", "order", "updated_at",
+        ]
 
 
 class ConnectionSerializer(serializers.ModelSerializer):
     class Meta:
         model = TopicConnection
-        fields = ["id", "source_topic", "target_topic"]
+        fields = [
+            "id", "source_topic", "target_topic",
+            "source_handle", "target_handle", "edge_type", "label", "animated",
+        ]
 
     def validate(self, d):
         tech = self.context["technology"]
-        if d["source_topic"].technology_id != tech.id or d["target_topic"].technology_id != tech.id:
+        src = d.get("source_topic", getattr(self.instance, "source_topic", None))
+        tgt = d.get("target_topic", getattr(self.instance, "target_topic", None))
+        if src is None or tgt is None:
+            raise serializers.ValidationError("Both source_topic and target_topic are required.")
+        if src.technology_id != tech.id or tgt.technology_id != tech.id:
             raise serializers.ValidationError("Both topics must belong to this technology.")
-        if d["source_topic"] == d["target_topic"]:
+        if src == tgt:
             raise serializers.ValidationError("A topic cannot connect to itself.")
         return d
