@@ -13,7 +13,13 @@ import ReactFlow, {
   useReactFlow,
 } from "reactflow";
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowLeftRight,
+  Check,
   Download,
+  Eraser,
   FileText,
   GitBranch,
   HelpCircle,
@@ -100,10 +106,11 @@ function useIsMobile() {
 
 function RoadmapInner({ techId, title, onClose, onChange }) {
   const isMobile = useIsMobile();
-  useEffect(() => {   // pause the page background animation while the map is open
+  useEffect(() => {
     document.body.classList.add("map-open");
     return () => document.body.classList.remove("map-open");
   }, []);
+
   const rf = useReactFlow();
   const toast = useToast();
   const base = `/technologies/${techId}`;
@@ -120,7 +127,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     return typeof window !== "undefined" && window.innerWidth < 768 ? "outline" : "map";
   });
 
-  // Style preferences persisted per technology
+  // Style preferences persisted per technology (animated off by default for smoothness)
   const [stylePref, setStylePref] = useState(() =>
     readJSON(`wl_style_${techId}`, { defaultEdgeType: "bezier", defaultAnimated: false })
   );
@@ -131,12 +138,13 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   // Move parent + all children together by default (hold Alt or toggle OFF to move single node)
   const [moveGroup, setMoveGroup] = useState(true);
 
+  const [syncState, setSyncState] = useState("idle"); // idle | saving | saved | err
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [selectedNodeId, setSelectedNodeId] = useState(null);
   const [notesNodeId, setNotesNodeId] = useState(null);
   const [quickPopup, setQuickPopup] = useState(null);
   const [spawnMenu, setSpawnMenu] = useState(null);
-  const [createModal, setCreateModal] = useState(null); // { parentIds, style, coords, handles }
+  const [createModal, setCreateModal] = useState(null);
   const [edgeInspector, setEdgeInspector] = useState(null);
   const [edgeLabelDraft, setEdgeLabelDraft] = useState("");
   const [showStylePanel, setShowStylePanel] = useState(false);
@@ -164,6 +172,34 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   const connectStartRef = useRef(null);
   const dragCtxRef = useRef(null);
   const didInitialFit = useRef(false);
+  const pendingSaveRef = useRef(Promise.resolve());
+  const savedTimerRef = useRef(null);
+
+  // Track every position/style save in a serialized queue so load() can NEVER race with stale coordinates
+  const trackSave = useCallback((fn) => {
+    setSyncState("saving");
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    const next = pendingSaveRef.current
+      .catch(() => {})
+      .then(fn)
+      .then((res) => {
+        setSyncState("saved");
+        savedTimerRef.current = setTimeout(() => setSyncState("idle"), 1600);
+        return res;
+      })
+      .catch((err) => {
+        setSyncState("err");
+        throw err;
+      });
+    pendingSaveRef.current = next;
+    return next;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+    };
+  }, []);
 
   const switchView = (next) => {
     setView(next);
@@ -183,25 +219,31 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       const overridden = rawEdges.filter((e) => e.data?.edgeType && e.data.edgeType !== "default");
       if (overridden.length) {
         setRawEdges((prev) => prev.map((e) => ({ ...e, data: { ...e.data, edgeType: "default" } })));
-        api
-          .post(`${base}/topics/positions/`, {
+        trackSave(() =>
+          api.post(`${base}/topics/positions/`, {
             edges: overridden.map((e) => ({ id: e.id, edge_type: "default" })),
           })
-          .catch(() => {});
+        ).catch(() => {});
       }
     }
     if (patch.defaultAnimated !== undefined) {
       const overridden = rawEdges.filter((e) => e.data?.animated !== null && e.data?.animated !== undefined);
       if (overridden.length) {
         setRawEdges((prev) => prev.map((e) => ({ ...e, data: { ...e.data, animated: null } })));
-        overridden.forEach((e) => {
-          api.patch(`${base}/connections/${e.id}/`, { animated: null }).catch(() => {});
-        });
+        trackSave(() =>
+          Promise.all(overridden.map((e) => api.patch(`${base}/connections/${e.id}/`, { animated: null })))
+        ).catch(() => {});
       }
     }
   };
 
   const load = useCallback(async () => {
+    // Wait for any in-flight position/style save before fetching so dragged positions are NEVER overwritten
+    try {
+      await pendingSaveRef.current;
+    } catch {
+      // ignore prior failed save
+    }
     const r = await api.get(`${base}/roadmap/`);
     setRawNodes(r.nodes || []);
     setRawEdges(r.edges || []);
@@ -250,12 +292,12 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         })
       );
       try {
-        await api.post(`${base}/topics/positions/`, { nodes: snapNodes });
+        await trackSave(() => api.post(`${base}/topics/positions/`, { nodes: snapNodes }));
       } catch (e) {
         toast(e.message, "err");
       }
     },
-    [base, toast]
+    [base, trackSave, toast]
   );
 
   const handleUndo = useCallback(async () => {
@@ -271,8 +313,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     } else if (entry.kind === "edge_added") {
       try {
         await api.del(`${base}/connections/${entry.edge.id}/`);
+        setRawEdges((prev) => prev.filter((e) => String(e.id) !== String(entry.edge.id)));
         setRedoStack((s) => [...s, { kind: "edge_added", edge: entry.edge }]);
-        await load();
         toast("Undone link");
       } catch (e) {
         toast(e.message, "err");
@@ -288,14 +330,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           label: entry.edge.data?.label || "",
           animated: entry.edge.data?.animated ?? null,
         });
-        setRedoStack((s) => [...s, { kind: "edge_deleted", edge: { ...entry.edge, id: String(created.id) } }]);
-        await load();
+        const restored = { ...entry.edge, id: String(created.id) };
+        setRawEdges((prev) => [...prev, restored]);
+        setRedoStack((s) => [...s, { kind: "edge_deleted", edge: restored }]);
         toast("Restored link");
       } catch (e) {
         toast(e.message, "err");
       }
     }
-  }, [undoStack, rawNodes, capturePositions, applyPositionSnapshot, base, load, toast]);
+  }, [undoStack, rawNodes, capturePositions, applyPositionSnapshot, base, toast]);
 
   const handleRedo = useCallback(async () => {
     if (!redoStack.length) return;
@@ -318,8 +361,9 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           label: entry.edge.data?.label || "",
           animated: entry.edge.data?.animated ?? null,
         });
-        setUndoStack((s) => [...s, { kind: "edge_added", edge: { ...entry.edge, id: String(created.id) } }]);
-        await load();
+        const recreated = { ...entry.edge, id: String(created.id) };
+        setRawEdges((prev) => [...prev, recreated]);
+        setUndoStack((s) => [...s, { kind: "edge_added", edge: recreated }]);
         toast("Redone link");
       } catch (e) {
         toast(e.message, "err");
@@ -327,14 +371,14 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     } else if (entry.kind === "edge_deleted") {
       try {
         await api.del(`${base}/connections/${entry.edge.id}/`);
+        setRawEdges((prev) => prev.filter((e) => String(e.id) !== String(entry.edge.id)));
         setUndoStack((s) => [...s, { kind: "edge_deleted", edge: entry.edge }]);
-        await load();
         toast("Removed link again");
       } catch (e) {
         toast(e.message, "err");
       }
     }
-  }, [redoStack, rawNodes, capturePositions, applyPositionSnapshot, base, load, toast]);
+  }, [redoStack, rawNodes, capturePositions, applyPositionSnapshot, base, toast]);
 
   // CRUD actions
   const handleRename = useCallback(
@@ -343,14 +387,14 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         prev.map((n) => (String(n.id) === String(id) ? { ...n, data: { ...n.data, label: newTitle } } : n))
       );
       try {
-        await api.patch(`${base}/topics/${id}/`, { title: newTitle });
+        await trackSave(() => api.patch(`${base}/topics/${id}/`, { title: newTitle }));
         onChange?.();
       } catch (e) {
         toast(e.message, "err");
         load();
       }
     },
-    [base, load, onChange, toast]
+    [base, trackSave, load, onChange, toast]
   );
 
   const handleCycleStatus = useCallback(
@@ -362,19 +406,114 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         prev.map((n) => (String(n.id) === String(id) ? { ...n, data: { ...n.data, status: nextStatus } } : n))
       );
       try {
-        await api.patch(`${base}/topics/${id}/`, { status: nextStatus });
+        await trackSave(() => api.patch(`${base}/topics/${id}/`, { status: nextStatus }));
         onChange?.();
       } catch (e) {
         toast(e.message, "err");
         load();
       }
     },
-    [rawNodes, base, load, onChange, toast]
+    [rawNodes, base, trackSave, load, onChange, toast]
+  );
+
+  // Change / flip / remove a single node's style (default | spine | spine-left | hub) WITHOUT shifting other nodes
+  const handleChangeNodeStyle = useCallback(
+    async (id, nextStyle) => {
+      const sid = String(id);
+      const target = rawNodes.find((n) => String(n.id) === sid);
+      if (!target || target.data.nodeStyle === nextStyle) return;
+
+      pushUndoEntry({ kind: "positions", nodes: capturePositions(rawNodes) });
+
+      // Update node style locally
+      setRawNodes((prev) =>
+        prev.map((n) =>
+          String(n.id) === sid ? { ...n, data: { ...n.data, nodeStyle: nextStyle } } : n
+        )
+      );
+
+      // If flipping between spine (right) and spine-left (left), align incoming parent edge targetHandle cleanly
+      const edgeUpdates = [];
+      if (nextStyle === "spine" || nextStyle === "spine-left") {
+        const desiredTargetHandle = nextStyle === "spine-left" ? "right" : "left";
+        for (const e of rawEdges) {
+          if (String(e.target) === sid) {
+            edgeUpdates.push({ id: e.id, target_handle: desiredTargetHandle });
+          }
+        }
+        if (edgeUpdates.length) {
+          const eIds = new Set(edgeUpdates.map((u) => String(u.id)));
+          setRawEdges((prev) =>
+            prev.map((e) => (eIds.has(String(e.id)) ? { ...e, targetHandle: desiredTargetHandle } : e))
+          );
+        }
+      }
+
+      try {
+        await trackSave(() =>
+          api.post(`${base}/topics/positions/`, {
+            nodes: [{ id: sid, node_style: nextStyle }],
+            edges: edgeUpdates,
+          })
+        );
+        const msgMap = {
+          default: "Timeline marker removed",
+          spine: "Switched to Timeline (Right)",
+          "spine-left": "Switched to Timeline (Left)",
+          hub: "Switched to Radial Hub",
+        };
+        toast(msgMap[nextStyle] || "Node style updated");
+      } catch (e) {
+        toast(e.message, "err");
+        load();
+      }
+    },
+    [rawNodes, rawEdges, pushUndoEntry, capturePositions, base, trackSave, load, toast]
+  );
+
+  // Clear timeline markers on a branch or entire map WITHOUT moving any node positions
+  const clearTimelineStyles = useCallback(
+    async (anchorId = null) => {
+      const scopeIds = anchorId
+        ? new Set([String(anchorId), ...getDescendants(anchorId, rawEdges)])
+        : new Set(rawNodes.map((n) => String(n.id)));
+
+      const affected = rawNodes.filter(
+        (n) => scopeIds.has(String(n.id)) && (n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left")
+      );
+      if (!affected.length) {
+        toast("No timeline markers to remove");
+        return;
+      }
+
+      pushUndoEntry({ kind: "positions", nodes: capturePositions(rawNodes) });
+      const affectedIds = new Set(affected.map((n) => String(n.id)));
+      setRawNodes((prev) =>
+        prev.map((n) =>
+          affectedIds.has(String(n.id)) ? { ...n, data: { ...n.data, nodeStyle: "default" } } : n
+        )
+      );
+
+      try {
+        await trackSave(() =>
+          api.post(`${base}/topics/positions/`, {
+            nodes: affected.map((n) => ({ id: String(n.id), node_style: "default" })),
+          })
+        );
+        setSpawnMenu(null);
+        setShowStylePanel(false);
+        toast(`Removed timeline style from ${affected.length} topic${affected.length === 1 ? "" : "s"}`);
+      } catch (e) {
+        toast(e.message, "err");
+        load();
+      }
+    },
+    [rawNodes, rawEdges, pushUndoEntry, capturePositions, base, trackSave, load, toast]
   );
 
   const handleSaveNotes = useCallback(
     async (id, payload) => {
-      await api.patch(`${base}/topics/${id}/`, payload);
+      await trackSave(() => api.patch(`${base}/topics/${id}/`, payload));
       setRawNodes((prev) =>
         prev.map((n) =>
           String(n.id) === String(id)
@@ -393,21 +532,37 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       );
       onChange?.();
     },
-    [base, onChange]
+    [base, trackSave, onChange]
   );
 
+  // Optimistic zero-rearrange node deletion: NEVER reloads/rearranges remaining nodes!
   const handleDeleteNode = useCallback(
     async (id) => {
-      await api.del(`${base}/topics/${id}/`);
-      if (String(notesNodeId) === String(id)) setNotesNodeId(null);
-      if (String(selectedNodeId) === String(id)) setSelectedNodeId(null);
-      setQuickPopup(null);
-      setSpawnMenu(null);
-      await load();
-      onChange?.();
-      toast("Node deleted");
+      const sid = String(id);
+      try {
+        await pendingSaveRef.current.catch(() => {});
+        await api.del(`${base}/topics/${sid}/`);
+        setRawNodes((prev) => prev.filter((n) => String(n.id) !== sid));
+        setRawEdges((prev) => prev.filter((e) => String(e.source) !== sid && String(e.target) !== sid));
+        setCollapsedMap((prev) => {
+          if (!(sid in prev)) return prev;
+          const next = { ...prev };
+          delete next[sid];
+          localStorage.setItem(`wl_collapse_${techId}`, JSON.stringify(next));
+          return next;
+        });
+        if (String(notesNodeId) === sid) setNotesNodeId(null);
+        if (String(selectedNodeId) === sid) setSelectedNodeId(null);
+        setQuickPopup(null);
+        setSpawnMenu(null);
+        onChange?.();
+        toast("Topic deleted");
+      } catch (e) {
+        toast(e.message, "err");
+        load();
+      }
     },
-    [base, notesNodeId, selectedNodeId, load, onChange, toast]
+    [base, techId, notesNodeId, selectedNodeId, onChange, toast, load]
   );
 
   const handleToggleCollapse = useCallback(
@@ -443,7 +598,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         .map((pid) => rawNodes.find((n) => String(n.id) === String(pid)))
         .filter(Boolean);
 
-      // Uncollapse any selected parents
       const toUncollapse = parentIds.filter((pid) => collapsedMap[pid]);
       if (toUncollapse.length) {
         setCollapsedMap((prev) => {
@@ -464,8 +618,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         const p = parents[0];
         const existingKids = rawEdges.filter((e) => String(e.source) === String(p.id));
         if (node_style === "spine") {
-          x = Math.round(p.position.x + 150);
-          y = Math.round(p.position.y + 140 + existingKids.length * 130);
+          x = Math.round(p.position.x + 180);
+          y = Math.round(p.position.y + 145 + existingKids.length * 135);
+        } else if (node_style === "spine-left") {
+          x = Math.round(p.position.x - 180);
+          y = Math.round(p.position.y + 145 + existingKids.length * 135);
         } else {
           x = Math.round(p.position.x + (existingKids.length - 0.5) * 235);
           y = Math.round(p.position.y + 175);
@@ -481,6 +638,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         y = Math.round(maxY + 165);
       }
 
+      await pendingSaveRef.current.catch(() => {});
       const created = await api.post(`${base}/topics/`, {
         title: newTitle,
         status,
@@ -492,6 +650,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       });
 
       const createdNodeStub = { position: { x, y } };
+      const newEdges = [];
       for (let i = 0; i < parents.length; i++) {
         const p = parents[i];
         let sh = "bottom";
@@ -502,22 +661,49 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         } else if (node_style === "spine" && parents.length === 1) {
           sh = "bottom";
           th = "left";
+        } else if (node_style === "spine-left" && parents.length === 1) {
+          sh = "bottom";
+          th = "right";
         } else {
           const inf = inferHandles(p, createdNodeStub);
           sh = inf.sourceHandle;
           th = inf.targetHandle;
         }
-        await api.post(`${base}/connections/`, {
+        const edgeRes = await api.post(`${base}/connections/`, {
           source_topic: +p.id,
           target_topic: created.id,
           source_handle: sh,
           target_handle: th,
           edge_type: "default",
         });
+        newEdges.push({
+          id: String(edgeRes.id),
+          source: String(p.id),
+          target: String(created.id),
+          sourceHandle: sh,
+          targetHandle: th,
+          type: "hybrid",
+          data: { edgeType: "default", label: "", animated: null },
+        });
       }
 
+      const newNodeObj = {
+        id: String(created.id),
+        type: "topic",
+        position: { x, y },
+        data: {
+          label: created.title,
+          status: created.status,
+          definition: created.short_definition || "",
+          notes: created.detailed_notes || "",
+          nodeStyle: created.node_style || "default",
+          order: created.order || 0,
+        },
+      };
+
+      setRawNodes((prev) => [...prev, newNodeObj]);
+      if (newEdges.length) setRawEdges((prev) => [...prev, ...newEdges]);
       setCreateModal(null);
-      await load();
       onChange?.();
       setSelectedNodeId(String(created.id));
       toast(
@@ -529,7 +715,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         setTimeout(() => rf.setCenter(x + 100, y + 45, { zoom: Math.max(rf.getZoom?.() || 0.9, 0.85), duration: 350 }), 80);
       }
     },
-    [createModal, rawNodes, rawEdges, collapsedMap, techId, base, load, onChange, view, rf, toast]
+    [createModal, rawNodes, rawEdges, collapsedMap, techId, base, onChange, view, rf, toast]
   );
 
   // Quick Multi-Branch (3) fan-out helper
@@ -537,35 +723,61 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     async (parentId) => {
       const parent = rawNodes.find((n) => String(n.id) === String(parentId));
       if (!parent) return;
+      await pendingSaveRef.current.catch(() => {});
       const existingKids = rawEdges.filter((e) => String(e.source) === String(parentId));
       const baseY = parent.position.y + 175;
       const startX = parent.position.x - 245;
-      const createdIds = [];
+      const createdNodes = [];
+      const createdEdges = [];
       for (let i = 0; i < 3; i++) {
+        const px = Math.round(startX + i * 245);
+        const py = Math.round(baseY);
         const created = await api.post(`${base}/topics/`, {
           title: `Branch ${existingKids.length + i + 1}`,
           status: "TO_LEARN",
-          position_x: startX + i * 245,
-          position_y: baseY,
+          position_x: px,
+          position_y: py,
           node_style: "default",
         });
-        createdIds.push(String(created.id));
-        await api.post(`${base}/connections/`, {
+        const edgeRes = await api.post(`${base}/connections/`, {
           source_topic: +parent.id,
           target_topic: created.id,
           source_handle: "bottom",
           target_handle: "top",
           edge_type: "default",
         });
+        createdNodes.push({
+          id: String(created.id),
+          type: "topic",
+          position: { x: px, y: py },
+          data: {
+            label: created.title,
+            status: created.status,
+            definition: "",
+            notes: "",
+            nodeStyle: "default",
+            order: created.order || 0,
+          },
+        });
+        createdEdges.push({
+          id: String(edgeRes.id),
+          source: String(parent.id),
+          target: String(created.id),
+          sourceHandle: "bottom",
+          targetHandle: "top",
+          type: "hybrid",
+          data: { edgeType: "default", label: "", animated: null },
+        });
       }
-      await load();
+      setRawNodes((prev) => [...prev, ...createdNodes]);
+      setRawEdges((prev) => [...prev, ...createdEdges]);
       onChange?.();
-      setAutoRenameId(createdIds[0]);
-      setSelectedNodeId(createdIds[0]);
+      setAutoRenameId(createdNodes[0].id);
+      setSelectedNodeId(createdNodes[0].id);
       setSpawnMenu(null);
       toast("Added 3 branches");
     },
-    [rawNodes, rawEdges, base, load, onChange, toast]
+    [rawNodes, rawEdges, base, onChange, toast]
   );
 
   // Branch-level or Whole-map Non-Destructive Layout
@@ -597,13 +809,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       );
 
       try {
-        await api.post(`${base}/topics/positions/`, { nodes: nodeUpdates, edges: edgeUpdates });
+        await trackSave(() => api.post(`${base}/topics/positions/`, { nodes: nodeUpdates, edges: edgeUpdates }));
         setSpawnMenu(null);
         setShowStylePanel(false);
         const labelMap = {
           tree: "Top-Down Tree",
           flow: "Left-to-Right Flow",
-          spine: "Timeline Spine",
+          spine: "Timeline (Right)",
+          "spine-left": "Timeline (Left)",
+          "spine-both": "Timeline (Left & Right)",
           radial: "Radial Mind-Map",
         };
         toast(anchorId ? `Branch arranged as ${labelMap[mode]}` : `Map arranged as ${labelMap[mode]}`);
@@ -613,7 +827,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         load();
       }
     },
-    [rawNodes, rawEdges, pushUndoEntry, capturePositions, base, load, rf, toast]
+    [rawNodes, rawEdges, pushUndoEntry, capturePositions, base, trackSave, load, rf, toast]
   );
 
   // Edge actions
@@ -635,23 +849,30 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         )
       );
       try {
-        await api.patch(`${base}/connections/${edgeId}/`, patch);
+        await trackSave(() => api.patch(`${base}/connections/${edgeId}/`, patch));
       } catch (e) {
         toast(e.message, "err");
         load();
       }
     },
-    [base, load, toast]
+    [base, trackSave, load, toast]
   );
 
+  // Optimistic edge deletion (zero node rearrangement!)
   const deleteEdge = useCallback(
     async (edgeId) => {
-      const existing = rawEdges.find((e) => String(e.id) === String(edgeId));
-      await api.del(`${base}/connections/${edgeId}/`);
-      if (existing) pushUndoEntry({ kind: "edge_deleted", edge: existing });
-      setEdgeInspector(null);
-      await load();
-      toast("Connection removed");
+      const sid = String(edgeId);
+      const existing = rawEdges.find((e) => String(e.id) === sid);
+      try {
+        await api.del(`${base}/connections/${sid}/`);
+        setRawEdges((prev) => prev.filter((e) => String(e.id) !== sid));
+        if (existing) pushUndoEntry({ kind: "edge_deleted", edge: existing });
+        setEdgeInspector(null);
+        toast("Connection removed");
+      } catch (e) {
+        toast(e.message, "err");
+        load();
+      }
     },
     [rawEdges, base, pushUndoEntry, load, toast]
   );
@@ -669,24 +890,23 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           target_handle: inf.targetHandle,
           edge_type: "default",
         });
-        pushUndoEntry({
-          kind: "edge_added",
-          edge: {
-            id: String(created.id),
-            source: String(parentId),
-            target: String(childId),
-            sourceHandle: inf.sourceHandle,
-            targetHandle: inf.targetHandle,
-            data: { edgeType: "default", label: "", animated: null },
-          },
-        });
-        await load();
+        const newEdge = {
+          id: String(created.id),
+          source: String(parentId),
+          target: String(childId),
+          sourceHandle: inf.sourceHandle,
+          targetHandle: inf.targetHandle,
+          type: "hybrid",
+          data: { edgeType: "default", label: "", animated: null },
+        };
+        setRawEdges((prev) => [...prev, newEdge]);
+        pushUndoEntry({ kind: "edge_added", edge: newEdge });
         toast("Parent linked");
       } catch (e) {
         toast(e.message, "err");
       }
     },
-    [rawNodes, base, pushUndoEntry, load, toast]
+    [rawNodes, base, pushUndoEntry, toast]
   );
 
   // Connect handler (drag or tap-to-connect via connectOnClick)
@@ -703,24 +923,23 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           target_handle: th,
           edge_type: "default",
         });
-        pushUndoEntry({
-          kind: "edge_added",
-          edge: {
-            id: String(created.id),
-            source: String(params.source),
-            target: String(params.target),
-            sourceHandle: sh,
-            targetHandle: th,
-            data: { edgeType: "default", label: "", animated: null },
-          },
-        });
+        const newEdge = {
+          id: String(created.id),
+          source: String(params.source),
+          target: String(params.target),
+          sourceHandle: sh,
+          targetHandle: th,
+          type: "hybrid",
+          data: { edgeType: "default", label: "", animated: null },
+        };
+        setRawEdges((prev) => [...prev, newEdge]);
+        pushUndoEntry({ kind: "edge_added", edge: newEdge });
         toast("Nodes linked");
-        await load();
       } catch (e) {
         toast(e.message, "err");
       }
     },
-    [base, pushUndoEntry, load, toast]
+    [base, pushUndoEntry, toast]
   );
 
   // Drag-to-Spawn onto empty canvas space -> opens Create Modal pre-linked to source node
@@ -758,7 +977,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   const onNodeDragStart = useCallback(
     (ev, draggedNode) => {
       wrapRef.current?.classList.add("is-moving");
-      // functional no-op updates bail out of re-rendering this big component at drag start
       setQuickPopup((p) => (p ? null : p));
       setSpawnMenu((p) => (p ? null : p));
       setEdgeInspector((p) => (p ? null : p));
@@ -783,7 +1001,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       if (!ctx || !ctx.descendants.size) return;
       const dx = draggedNode.position.x - ctx.origin.x;
       const dy = draggedNode.position.y - ctx.origin.y;
-      // at most one subtree update per animation frame
       if (dragRaf.current) cancelAnimationFrame(dragRaf.current);
       dragRaf.current = requestAnimationFrame(() => {
         dragRaf.current = 0;
@@ -800,47 +1017,77 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [setNodes]
   );
 
+  // CRITICAL FIX: compute `updates` SYNCHRONOUSLY before setRawNodes so React 18 batching NEVER skips saving to SQLite!
   const onNodeDragStop = useCallback(
     async (_, draggedNode) => {
       wrapRef.current?.classList.remove("is-moving");
-      if (dragRaf.current) { cancelAnimationFrame(dragRaf.current); dragRaf.current = 0; }
+      if (dragRaf.current) {
+        cancelAnimationFrame(dragRaf.current);
+        dragRaf.current = 0;
+      }
       const ctx = dragCtxRef.current;
       dragCtxRef.current = null;
+      const rootId = String(draggedNode.id);
       const dx = ctx ? draggedNode.position.x - ctx.origin.x : 0;
       const dy = ctx ? draggedNode.position.y - ctx.origin.y : 0;
       if (ctx && Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
       if (ctx) pushUndoEntry({ kind: "positions", nodes: ctx.snapshotBefore });
 
-      const movedIds = new Set([String(draggedNode.id)]);
+      const movedIds = new Set([rootId]);
       if (ctx?.descendants.size) {
         for (const d of ctx.descendants) movedIds.add(d);
       }
 
+      // Compute final positions synchronously (never inside setState updater!)
+      const finalPosMap = new Map();
       const updates = [];
+      for (const nid of movedIds) {
+        let pos;
+        if (nid === rootId) {
+          pos = { x: Math.round(draggedNode.position.x), y: Math.round(draggedNode.position.y) };
+        } else {
+          const orig = ctx?.startPositions.get(nid);
+          if (!orig) continue;
+          pos = { x: Math.round(orig.x + dx), y: Math.round(orig.y + dy) };
+        }
+        if (!Number.isFinite(pos.x) || !Number.isFinite(pos.y)) continue;
+        finalPosMap.set(nid, pos);
+        updates.push({ id: nid, position_x: pos.x, position_y: pos.y });
+      }
+
+      if (!updates.length) return;
+
+      // Sync both RF nodes (eliminates any cancelled-RAF offset) and rawNodes state
+      setNodes((prev) =>
+        prev.map((n) => {
+          const pos = finalPosMap.get(String(n.id));
+          return pos ? { ...n, position: pos } : n;
+        })
+      );
       setRawNodes((prev) =>
         prev.map((n) => {
-          const nid = String(n.id);
-          if (!movedIds.has(nid)) return n;
-          let pos = { x: Math.round(draggedNode.position.x), y: Math.round(draggedNode.position.y) };
-          if (nid !== String(draggedNode.id) && ctx) {
-            const orig = ctx.startPositions.get(nid);
-            if (orig) pos = { x: Math.round(orig.x + dx), y: Math.round(orig.y + dy) };
-          }
-          updates.push({ id: nid, position_x: pos.x, position_y: pos.y });
-          return { ...n, position: pos };
+          const pos = finalPosMap.get(String(n.id));
+          return pos ? { ...n, position: pos } : n;
         })
       );
 
-      if (updates.length === 1) {
-        await api.patch(`${base}/topics/${updates[0].id}/`, {
-          position_x: updates[0].position_x,
-          position_y: updates[0].position_y,
-        });
-      } else if (updates.length > 1) {
-        await api.post(`${base}/topics/positions/`, { nodes: updates });
+      // Persist immediately to Django SQLite via serialized save queue
+      try {
+        if (updates.length === 1) {
+          await trackSave(() =>
+            api.patch(`${base}/topics/${updates[0].id}/`, {
+              position_x: updates[0].position_x,
+              position_y: updates[0].position_y,
+            })
+          );
+        } else {
+          await trackSave(() => api.post(`${base}/topics/positions/`, { nodes: updates }));
+        }
+      } catch (e) {
+        toast(`Could not save position: ${e.message}`, "err");
       }
     },
-    [base, pushUndoEntry]
+    [base, pushUndoEntry, setNodes, trackSave, toast]
   );
 
   // Derived tree, parent counts (multi-parent aware), and collapsed hidden set
@@ -870,6 +1117,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     return { hiddenIds: hidden, hiddenCountByParent: counts };
   }, [collapsedMap, rawEdges]);
 
+  const hasAnySpine = useMemo(
+    () => rawNodes.some((n) => n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left"),
+    [rawNodes]
+  );
+
   const openSpawnMenuForNode = useCallback(
     (nodeId, ev) => {
       setQuickPopup(null);
@@ -883,8 +1135,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         setSpawnMenu({ nodeId, x: 140, y: 140 });
         return;
       }
-      const x = Math.max(12, Math.min(ev.clientX - r.left + 10, r.width - 250));
-      const y = Math.max(12, Math.min(ev.clientY - r.top - 20, r.height - 320));
+      const x = Math.max(12, Math.min(ev.clientX - r.left + 10, r.width - 260));
+      const y = Math.max(12, Math.min(ev.clientY - r.top - 20, r.height - 380));
       setSpawnMenu({ nodeId, x, y });
     },
     [isMobile]
@@ -913,12 +1165,20 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
   // Stable handlers (latest-ref pattern): node/edge `data` stays referentially equal between syncs
   const latest = useRef({});
-  latest.current = { handleRename, handleCycleStatus, handleToggleCollapse, openSpawnMenuForNode, openEdgeInspector };
+  latest.current = {
+    handleRename,
+    handleCycleStatus,
+    handleChangeNodeStyle,
+    handleToggleCollapse,
+    openSpawnMenuForNode,
+    openEdgeInspector,
+  };
   const stable = useMemo(
     () => ({
       onClearAutoRename: () => setAutoRenameId(null),
       onRename: (...a) => latest.current.handleRename(...a),
       onCycleStatus: (...a) => latest.current.handleCycleStatus(...a),
+      onChangeStyle: (...a) => latest.current.handleChangeNodeStyle(...a),
       onOpenNotes: (id) => {
         setQuickPopup(null);
         setSpawnMenu(null);
@@ -932,7 +1192,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     }),
     []
   );
-  const lite = rawEdges.length > 30; // big maps: switch off per-edge glow/animation
+  const lite = rawEdges.length > 30;
 
   // Sync visible ReactFlow nodes & edges (only CHANGED nodes/edges get new objects)
   useEffect(() => {
@@ -959,6 +1219,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           onClearAutoRename: stable.onClearAutoRename,
           onRename: stable.onRename,
           onCycleStatus: stable.onCycleStatus,
+          onChangeStyle: stable.onChangeStyle,
           onOpenNotes: stable.onOpenNotes,
           onToggleCollapse: stable.onToggleCollapse,
           onOpenSpawnMenu: stable.onOpenSpawnMenu,
@@ -1008,16 +1269,28 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       return visNodes.map((v) => {
         const p = pm.get(v.id);
         if (!p) return v;
-        if (dataEqual(p.data, v.data) && p.selected === v.selected && p.position.x === v.position.x && p.position.y === v.position.y) return p;
-        return { ...p, ...v }; // keep RF's measured width/height
+        if (
+          dataEqual(p.data, v.data) &&
+          p.selected === v.selected &&
+          p.position.x === v.position.x &&
+          p.position.y === v.position.y
+        ) {
+          return p;
+        }
+        return { ...p, ...v };
       });
     });
     setEdges((prev) => {
       const pm = new Map(prev.map((p) => [p.id, p]));
       return visEdges.map((v) => {
         const p = pm.get(v.id);
-        return p && p.type === v.type && p.animated === v.animated && p.sourceHandle === v.sourceHandle &&
-          p.targetHandle === v.targetHandle && p.markerEnd?.color === v.markerEnd.color && dataEqual(p.data, v.data)
+        return p &&
+          p.type === v.type &&
+          p.animated === v.animated &&
+          p.sourceHandle === v.sourceHandle &&
+          p.targetHandle === v.targetHandle &&
+          p.markerEnd?.color === v.markerEnd.color &&
+          dataEqual(p.data, v.data)
           ? p
           : v;
       });
@@ -1027,7 +1300,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     statusFilter, selectedNodeId, highlightId, autoRenameId, stylePref, nodeMap, lite, stable, setNodes, setEdges,
   ]);
 
-  // Keyboard shortcuts
+  // Keyboard shortcuts (includes Delete/Backspace for selected node or edge!)
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
@@ -1072,13 +1345,26 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         return;
       }
 
-      if (view === "map" && selectedNodeId && !createModal) {
-        if (e.key === "Tab") {
+      if (view === "map" && !createModal) {
+        if ((e.key === "Delete" || e.key === "Backspace") && edgeInspector?.edgeId) {
+          e.preventDefault();
+          deleteEdge(edgeInspector.edgeId);
+          return;
+        }
+        if ((e.key === "Delete" || e.key === "Backspace") && selectedNodeId) {
+          const target = nodeMap.get(String(selectedNodeId));
+          if (target && confirm(`Delete "${target.data.label}"?`)) {
+            e.preventDefault();
+            handleDeleteNode(selectedNodeId);
+          }
+          return;
+        }
+        if (selectedNodeId && e.key === "Tab") {
           e.preventDefault();
           openCreateModal({ parentIds: [selectedNodeId], style: "default" });
           return;
         }
-        if (e.key === "Enter") {
+        if (selectedNodeId && e.key === "Enter") {
           e.preventDefault();
           const pid = parentMap.get(String(selectedNodeId));
           const cur = nodeMap.get(String(selectedNodeId));
@@ -1110,6 +1396,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     onClose,
     handleUndo,
     handleRedo,
+    handleDeleteNode,
+    deleteEdge,
     openCreateModal,
   ]);
 
@@ -1153,6 +1441,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     if (!parsedImport.length) return;
     const withPos = layoutImportedItems(parsedImport, rawNodes);
     try {
+      await pendingSaveRef.current.catch(() => {});
       const r = await api.post(`${base}/roadmap/import/`, { items: withPos });
       setShowImport(false);
       setImportText("");
@@ -1222,20 +1511,32 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           {[
             ["tree", "Top-Down Tree", GitBranch],
             ["flow", "Left-to-Right", Workflow],
-            ["spine", "Timeline Spine", ListTree],
+            ["spine-both", "Timeline (L & R)", AlignCenter],
             ["radial", "Radial Mind-Map", Share2],
+            ["spine", "Timeline Right", AlignLeft],
+            ["spine-left", "Timeline Left", AlignRight],
           ].map(([m, label, Icon]) => (
             <button
               key={m}
               type="button"
               onClick={() => { applyLayout(m, null); onDone?.(); }}
-              className="touch-target flex items-center gap-2 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2.5 text-left text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/10 hover:text-cyan-200"
+              className="touch-target flex items-center gap-2 rounded-xl border border-white/10 bg-[#151A27] px-2.5 py-2 text-left text-xs font-semibold text-slate-200 transition hover:border-cyan-400/60 hover:bg-cyan-500/10 hover:text-cyan-200"
             >
-              <Icon size={15} className="shrink-0 text-cyan-400" />
-              <span>{label}</span>
+              <Icon size={14} className="shrink-0 text-cyan-400" />
+              <span className="truncate">{label}</span>
             </button>
           ))}
         </div>
+
+        {hasAnySpine && (
+          <button
+            type="button"
+            onClick={() => { clearTimelineStyles(null); onDone?.(); }}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-red-500/25 bg-red-500/10 px-3 py-2 text-xs font-semibold text-red-300 transition hover:bg-red-500/20"
+          >
+            <Eraser size={13} /> Clear All Timeline Markers
+          </button>
+        )}
       </div>
 
       <div>
@@ -1276,64 +1577,106 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           className="h-4 w-4 accent-cyan-400"
         />
       </label>
+
+      {isMobile && (
+        <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#151A27] px-3 py-2.5 text-xs font-semibold text-slate-200">
+          <span>Move Parent With Children</span>
+          <input
+            type="checkbox"
+            checked={moveGroup}
+            onChange={(e) => setMoveGroup(e.target.checked)}
+            className="h-4 w-4 accent-emerald-400"
+          />
+        </label>
+      )}
     </div>
   );
 
-  const renderSpawnContent = (nodeId) => (
-    <div className="space-y-3">
-      <div>
-        <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
-          Spawn From Node
-        </p>
-        <div className="space-y-1.5">
-          <button
-            type="button"
-            onClick={() => openCreateModal({ parentIds: [nodeId], style: "default" })}
-            className="touch-target flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10"
-          >
-            <GitBranch size={15} className="text-cyan-400" /> Add Child Topic…
-          </button>
-          <button
-            type="button"
-            onClick={() => openCreateModal({ parentIds: [nodeId], style: "spine" })}
-            className="touch-target flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10"
-          >
-            <ListTree size={15} className="text-emerald-400" /> Add Timeline Step…
-          </button>
-          <button
-            type="button"
-            onClick={() => spawnMultiBranch(nodeId)}
-            className="touch-target flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10"
-          >
-            <Network size={15} className="text-violet-400" /> Quick Fan-Out (3 Branches)
-          </button>
-        </div>
-      </div>
+  const renderSpawnContent = (nodeId) => {
+    const scopeIds = new Set([String(nodeId), ...getDescendants(nodeId, rawEdges)]);
+    const branchHasSpine = rawNodes.some(
+      (n) => scopeIds.has(String(n.id)) && (n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left")
+    );
 
-      <div className="border-t border-white/10 pt-2.5">
-        <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
-          Arrange This Branch As
-        </p>
-        <div className="grid grid-cols-2 gap-1.5">
-          {[
-            ["tree", "Tree (TB)"],
-            ["flow", "Flow (LR)"],
-            ["spine", "Timeline"],
-            ["radial", "Radial Hub"],
-          ].map(([m, lbl]) => (
+    return (
+      <div className="space-y-3">
+        <div>
+          <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
+            Spawn From Node
+          </p>
+          <div className="space-y-1.5">
             <button
-              key={m}
               type="button"
-              onClick={() => applyLayout(m, nodeId)}
-              className="touch-target rounded-lg border border-white/10 bg-[#151A27] px-2.5 py-2 text-xs font-semibold text-slate-200 hover:border-cyan-400/60 hover:bg-cyan-500/15 hover:text-cyan-200"
+              onClick={() => openCreateModal({ parentIds: [nodeId], style: "default" })}
+              className="touch-target flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10"
             >
-              {lbl}
+              <GitBranch size={15} className="text-cyan-400" /> Add Child Topic…
             </button>
-          ))}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => openCreateModal({ parentIds: [nodeId], style: "spine" })}
+                className="touch-target flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#151A27] px-2.5 py-2 text-left text-[11px] font-semibold text-slate-100 hover:border-emerald-400/60 hover:bg-emerald-500/10"
+              >
+                <AlignLeft size={13} className="shrink-0 text-emerald-400" /> Timeline R
+              </button>
+              <button
+                type="button"
+                onClick={() => openCreateModal({ parentIds: [nodeId], style: "spine-left" })}
+                className="touch-target flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#151A27] px-2.5 py-2 text-left text-[11px] font-semibold text-slate-100 hover:border-emerald-400/60 hover:bg-emerald-500/10"
+              >
+                <AlignRight size={13} className="shrink-0 text-emerald-400" /> Timeline L
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => spawnMultiBranch(nodeId)}
+              className="touch-target flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151A27] px-3 py-2 text-left text-xs font-semibold text-slate-100 hover:border-cyan-400/60 hover:bg-cyan-500/10"
+            >
+              <Network size={15} className="text-violet-400" /> Quick Fan-Out (3 Branches)
+            </button>
+          </div>
+        </div>
+
+        <div className="border-t border-white/10 pt-2.5">
+          <p className="mb-1.5 font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
+            Arrange This Branch As
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            {[
+              ["tree", "Tree (TB)"],
+              ["flow", "Flow (LR)"],
+              ["spine-both", "Timeline L&R"],
+              ["radial", "Radial Hub"],
+              ["spine", "Timeline R"],
+              ["spine-left", "Timeline L"],
+            ].map(([m, lbl]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => applyLayout(m, nodeId)}
+                className="touch-target rounded-lg border border-white/10 bg-[#151A27] px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-cyan-400/60 hover:bg-cyan-500/15 hover:text-cyan-200"
+              >
+                {lbl}
+              </button>
+            ))}
+          </div>
+
+          {branchHasSpine && (
+            <button
+              type="button"
+              onClick={() => clearTimelineStyles(nodeId)}
+              className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-red-500/25 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-red-300 hover:bg-red-500/20"
+            >
+              <Eraser size={12} /> Remove Timeline on Branch
+            </button>
+          )}
         </div>
       </div>
-    </div>
-  );
+    );
+  };
+
+  const quickIsSpine = quickNode && (quickNode.data.nodeStyle === "spine" || quickNode.data.nodeStyle === "spine-left");
 
   return createPortal(
     <div
@@ -1341,9 +1684,22 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
       {/* Top Studio Header */}
-      <header className="relative z-40 flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#090C14]/95 px-3 py-2.5 sm:px-4">
+      <header className="relative z-40 flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#090C14]/98 px-3 py-2.5 sm:px-4">
         <div className="min-w-0 flex-1 sm:flex-none sm:max-w-[200px]">
-          <p className="font-mono text-[10px] uppercase tracking-[.2em] text-cyan-400/80">Roadmap Studio</p>
+          <div className="flex items-center gap-2">
+            <p className="font-mono text-[10px] uppercase tracking-[.2em] text-cyan-400/80">Roadmap Studio</p>
+            {syncState === "saving" && (
+              <span className="font-mono text-[10px] text-cyan-300">Saving…</span>
+            )}
+            {syncState === "saved" && (
+              <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-400">
+                <Check size={10} /> Saved
+              </span>
+            )}
+            {syncState === "err" && (
+              <span className="font-mono text-[10px] text-red-400">Sync error</span>
+            )}
+          </div>
           <h2 className="truncate text-base font-extrabold sm:text-lg">{title}</h2>
         </div>
 
@@ -1442,7 +1798,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
               </button>
               {showStylePanel && (
                 <div
-                  className="glass pop absolute right-0 top-11 z-50 w-72 p-3.5"
+                  className="glass pop absolute right-0 top-11 z-50 w-76 p-3.5"
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -1555,7 +1911,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
             />
           ) : (
             <>
-              {/* Subtle Edge Vignette for Studio Depth */}
               <div className="map-vignette absolute inset-0 z-[1]" />
 
               {/* Desktop Top-Left Floating Canvas Bar */}
@@ -1564,7 +1919,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   <button
                     type="button"
                     onClick={() => openCreateModal({ parentIds: selectedNodeId ? [selectedNodeId] : [], style: "default" })}
-                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/45 bg-[#121927]/90 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 shadow-[0_8px_24px_-10px_rgba(34,211,238,0.45)] transition hover:bg-cyan-500/20"
+                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/45 bg-[#121927]/95 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 shadow-[0_8px_24px_-10px_rgba(34,211,238,0.45)] transition hover:bg-cyan-500/20"
                   >
                     <Plus size={15} /> {selectedNodeId ? "Add Child" : "Add Node"}
                   </button>
@@ -1580,7 +1935,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                     className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                       moveGroup
                         ? "border-emerald-400/40 bg-emerald-500/12 text-emerald-300"
-                        : "border-white/10 bg-[#0F131D]/85 text-[var(--mute)] hover:text-white"
+                        : "border-white/10 bg-[#0F131D]/90 text-[var(--mute)] hover:text-white"
                     }`}
                   >
                     <Layers size={13} />
@@ -1590,7 +1945,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   <button
                     type="button"
                     onClick={() => setShowMiniMap((v) => !v)}
-                    className="rounded-xl border border-white/10 bg-[#0F131D]/85 px-2.5 py-1.5 text-xs text-[var(--mute)] hover:text-white"
+                    className="rounded-xl border border-white/10 bg-[#0F131D]/90 px-2.5 py-1.5 text-xs text-[var(--mute)] hover:text-white"
                   >
                     {showMiniMap ? "Hide MiniMap" : "Show MiniMap"}
                   </button>
@@ -1665,8 +2020,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   if (r) {
                     setQuickPopup({
                       nodeId: String(n.id),
-                      x: Math.max(10, Math.min(ev.clientX - r.left + 12, r.width - 280)),
-                      y: Math.max(10, Math.min(ev.clientY - r.top + 12, r.height - 220)),
+                      x: Math.max(10, Math.min(ev.clientX - r.left + 12, r.width - 285)),
+                      y: Math.max(10, Math.min(ev.clientY - r.top + 12, r.height - 250)),
                     });
                   }
                 }}
@@ -1676,7 +2031,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                 }}
                 onNodeMouseLeave={() => setTip(null)}
               >
-                {/* Dual-Layer Architectural Blueprint Grid + Dots */}
                 <Background id="bg-grid" variant="lines" color="rgba(56, 189, 248, 0.045)" gap={120} lineWidth={1} />
                 <Background id="bg-dots" variant="dots" color="rgba(148, 163, 184, 0.24)" gap={24} size={1.35} />
 
@@ -1696,11 +2050,12 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                 )}
               </ReactFlow>
 
-              {/* Single-Click Lightweight Quick Definition Popup */}
+              {/* Single-Click Lightweight Quick Definition Popup (with Open Notes, Add Child, Timeline Flip/Remove, and Direct Delete) */}
               {quickNode && quickPopup && (
                 <div
-                  className="glass pop absolute z-30 w-64 max-w-[calc(100%-20px)] p-3.5 text-sm"
+                  className="glass pop absolute z-30 w-68 max-w-[calc(100%-20px)] p-3.5 text-sm"
                   style={{ left: quickPopup.x, top: quickPopup.y }}
+                  onClick={(e) => e.stopPropagation()}
                 >
                   <div className="mb-1.5 flex items-start justify-between gap-2">
                     <b className="leading-snug text-white">{quickNode.data.label}</b>
@@ -1713,18 +2068,52 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                       ✕
                     </button>
                   </div>
-                  <span
-                    className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-                    style={{
-                      color: STATUS_HEX[quickNode.data.status] || "#A78BFA",
-                      background: `${STATUS_HEX[quickNode.data.status] || "#A78BFA"}1f`,
-                    }}
-                  >
-                    {PILL[quickNode.data.status] || "Pending"}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span
+                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                      style={{
+                        color: STATUS_HEX[quickNode.data.status] || "#A78BFA",
+                        background: `${STATUS_HEX[quickNode.data.status] || "#A78BFA"}1f`,
+                      }}
+                    >
+                      {PILL[quickNode.data.status] || "Pending"}
+                    </span>
+                    {quickIsSpine && (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                        {quickNode.data.nodeStyle === "spine-left" ? "Timeline Left" : "Timeline Right"}
+                      </span>
+                    )}
+                  </div>
                   <p className="mt-2 text-xs leading-relaxed text-slate-300">
                     {quickNode.data.definition || "No definition yet. Open notes to document this topic."}
                   </p>
+
+                  {/* Timeline Quick Actions (Flip Side / Remove Timeline) */}
+                  {quickIsSpine && (
+                    <div className="mt-2.5 flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleChangeNodeStyle(
+                            quickNode.id,
+                            quickNode.data.nodeStyle === "spine-left" ? "spine" : "spine-left"
+                          )
+                        }
+                        className="btn !min-h-[30px] flex flex-1 items-center justify-center gap-1 !px-2 !py-1 text-[11px] text-cyan-300"
+                      >
+                        <ArrowLeftRight size={12} /> Flip Side
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleChangeNodeStyle(quickNode.id, "default")}
+                        className="btn !min-h-[30px] flex flex-1 items-center justify-center gap-1 border-red-500/25 !px-2 !py-1 text-[11px] text-red-300 hover:bg-red-500/10"
+                      >
+                        <Eraser size={12} /> Remove Line
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Primary Actions: Open Notes, Add Child, Delete Topic */}
                   <div className="mt-3 flex items-center gap-1.5">
                     <button
                       type="button"
@@ -1744,6 +2133,17 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                     >
                       <Plus size={14} />
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (confirm(`Delete "${quickNode.data.label}"?`)) handleDeleteNode(quickNode.id);
+                      }}
+                      className="btn !min-h-[34px] border-red-500/25 !px-2.5 !py-1 text-xs text-red-400 hover:bg-red-500/15"
+                      title="Delete topic"
+                      aria-label="Delete topic"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 </div>
               )}
@@ -1751,7 +2151,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
               {/* Desktop Spawn & Branch Arrange Popover */}
               {spawnMenu && !isMobile && (
                 <div
-                  className="glass pop absolute z-30 w-60 p-3"
+                  className="glass pop absolute z-30 w-64 p-3"
                   style={{ left: spawnMenu.x, top: spawnMenu.y }}
                   onClick={(e) => e.stopPropagation()}
                 >
@@ -1883,9 +2283,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => setPanLocked((v) => !v)}
+                    onClick={() => {
+                      setPanLocked((v) => {
+                        const next = !v;
+                        toast(next ? "Pan Lock ON — swipe to pan map" : "Drag Mode ON — drag any card");
+                        return next;
+                      });
+                    }}
                     className={`touch-target flex flex-col items-center justify-center rounded-xl px-3 py-1 text-[10px] font-semibold ${
-                      panLocked ? "bg-cyan-500/15 text-cyan-300" : "text-slate-300 hover:bg-white/10"
+                      panLocked ? "bg-cyan-500/15 text-cyan-300" : "bg-emerald-500/15 text-emerald-300"
                     }`}
                   >
                     {panLocked ? <Lock size={18} className="mb-0.5" /> : <Unlock size={18} className="mb-0.5" />}
@@ -1914,6 +2320,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
             parentLinks={activeNotesParents}
             onAddParent={addParentLink}
             onRemoveParent={deleteEdge}
+            onChangeStyle={handleChangeNodeStyle}
             isMobile={false}
             onSave={handleSaveNotes}
             onDelete={handleDeleteNode}
@@ -1931,6 +2338,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           parentLinks={activeNotesParents}
           onAddParent={addParentLink}
           onRemoveParent={deleteEdge}
+          onChangeStyle={handleChangeNodeStyle}
           isMobile={true}
           onSave={handleSaveNotes}
           onDelete={handleDeleteNode}
@@ -1938,7 +2346,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         />
       )}
 
-      {/* Direct Add Node / Child Modal (Multi-Parent Support!) */}
+      {/* Direct Add Node / Child Modal (Multi-Parent & Left/Right Timeline Support) */}
       {createModal && (
         <NodeCreateModal
           nodes={rawNodes}
@@ -1952,7 +2360,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       {/* Mobile Bottom Sheet: Links & Style / Auto-Layout */}
       {isMobile && showStylePanel && (
         <div className="fade-in fixed inset-0 z-[70] flex items-end bg-black/65" onClick={() => setShowStylePanel(false)}>
-          <div className="sheet-up w-full rounded-t-2xl border-t border-white/15 bg-[#0F131D] p-4 pb-6" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet-up max-h-[82vh] w-full overflow-y-auto rounded-t-2xl border-t border-white/15 bg-[#0F131D] p-4 pb-6" onClick={(e) => e.stopPropagation()}>
             <div className="mx-auto mb-3 h-1 w-11 rounded-full bg-white/20" />
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-bold">Layout &amp; Links</h3>
@@ -1966,7 +2374,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       {/* Mobile Bottom Sheet: Spawn & Arrange Branch */}
       {isMobile && spawnMenu && (
         <div className="fade-in fixed inset-0 z-[70] flex items-end bg-black/65" onClick={() => setSpawnMenu(null)}>
-          <div className="sheet-up w-full rounded-t-2xl border-t border-white/15 bg-[#0F131D] p-4 pb-6" onClick={(e) => e.stopPropagation()}>
+          <div className="sheet-up max-h-[82vh] w-full overflow-y-auto rounded-t-2xl border-t border-white/15 bg-[#0F131D] p-4 pb-6" onClick={(e) => e.stopPropagation()}>
             <div className="mx-auto mb-3 h-1 w-11 rounded-full bg-white/20" />
             <div className="mb-3 flex items-center justify-between">
               <h3 className="text-base font-bold">Add &amp; Arrange Branch</h3>
@@ -2051,15 +2459,16 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         <Modal title="Shortcuts & Studio Canvas Guide" onClose={() => setShowHelp(false)}>
           <div className="space-y-2 text-xs">
             {[
-              ["Drag parent node", "Moves parent + all child nodes together"],
+              ["Drag parent node", "Moves parent + all child nodes & auto-saves"],
               ["Alt + Drag node", "Move only that single node independently"],
               ["2-Finger Swipe", "Scroll / pan freely across the map"],
               ["2-Finger Pinch", "Zoom smoothly in and out"],
+              ["Click timeline dot", "Flip side (Left ↔ Right) or hover × to remove"],
+              ["Delete / Backspace", "Delete selected topic or connection"],
               ["Tab (node selected)", "Open Add Child dialog linked to node"],
               ["Enter (node selected)", "Open Add Sibling dialog"],
               ["Double-click title", "Inline rename directly on canvas"],
-              ["Single-click node", "Quick definition popup + Open Notes"],
-              ["Click note icon", "Open Notes & Multi-Parent link panel"],
+              ["Single-click node", "Quick popup: Notes, Add Child, Flip/Remove, Delete"],
               ["Click status dot", "Cycle Pending → In Progress → Completed"],
               ["Drag dot to empty space", "Drag-to-spawn a new connected topic"],
               ["Click or dbl-click edge", "Change cable style, animation, or label"],

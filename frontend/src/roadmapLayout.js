@@ -1,5 +1,5 @@
 // Zero-dependency Hybrid Graph & Branch Layout Engine
-// Supports Top-Down Tree, Left-to-Right Flow, Vertical Timeline Spine, and Radial Center-Out Hub.
+// Supports Top-Down Tree, Left-to-Right Flow, Vertical Timeline Spine (Right, Left, Alternating L & R), and Radial Hub.
 
 export function buildTreeFromGraph(nodes, edges) {
   const nodeMap = new Map(nodes.map((n) => [String(n.id), n]));
@@ -163,7 +163,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       let cursor = offsetUnits;
       for (const k of kids) {
         const kSpan = spanCache.get(k) || 1;
-        setPairEdge(id, k, horizontal ? "right" : "bottom", horizontal ? "left" : "top", horizontal ? "smoothstep" : "default");
+        setPairEdge(id, k, horizontal ? "right" : "bottom", horizontal ? "left" : "top");
         place(k, depth + 1, cursor);
         cursor += kSpan;
       }
@@ -185,39 +185,49 @@ export function computeLayout(mode, anchorId, nodes, edges) {
     };
   }
 
-  function layoutSpineSubtree(rootId, startX, startY) {
+  // direction: "right" | "left" | "both"
+  function layoutSpineSubtree(rootId, startX, startY, direction = "right") {
     posMap.set(rootId, { x: Math.round(startX), y: Math.round(startY) });
     styleMap.set(rootId, "default");
 
     const placed = new Set([rootId]);
     const kids = (childrenMap.get(rootId) || []).filter((k) => !placed.has(k));
-    let curY = startY + NODE_H + 46;
+    let curY = startY + NODE_H + 54;
 
-    function placeRightTree(parentId, baseX, baseY) {
+    function placeSideTree(parentId, baseX, baseY, side) {
       const subKids = (childrenMap.get(parentId) || []).filter((k) => !placed.has(k));
       if (!subKids.length) return baseY + NODE_H + 28;
       let y = baseY;
+      const stepDelta = side === "left" ? -(NODE_W + 68) : (NODE_W + 68);
       for (const sk of subKids) {
         placed.add(sk);
         posMap.set(sk, { x: Math.round(baseX), y: Math.round(y) });
         styleMap.set(sk, "default");
-        setPairEdge(parentId, sk, "right", "left", "smoothstep");
-        const nextY = placeRightTree(sk, baseX + NODE_W + 64, y);
+        setPairEdge(parentId, sk, side === "left" ? "left" : "right", side === "left" ? "right" : "left");
+        const nextY = placeSideTree(sk, baseX + stepDelta, y, side);
         y = Math.max(nextY, y + NODE_H + 26);
       }
       return y;
     }
 
-    for (const k of kids) {
+    kids.forEach((k, idx) => {
       placed.add(k);
-      const stepX = startX + 150;
+      const side = direction === "both" ? (idx % 2 === 0 ? "right" : "left") : direction;
+      const isLeft = side === "left";
+      // Root's bottom handle sits at startX + NODE_W/2 (~110). Offset cards cleanly left or right of that vertical axis.
+      const stepX = isLeft ? startX - 180 : startX + 180;
       posMap.set(k, { x: Math.round(stepX), y: Math.round(curY) });
-      styleMap.set(k, "spine");
-      setPairEdge(rootId, k, "bottom", "left", "smoothstep");
-      const subEnd = placeRightTree(k, stepX + NODE_W + 76, curY);
-      curY = Math.max(subEnd, curY + NODE_H + 36);
-    }
-    return { width: 520, height: curY - startY + 80 };
+      styleMap.set(k, isLeft ? "spine-left" : "spine");
+      setPairEdge(rootId, k, "bottom", isLeft ? "right" : "left");
+      const subBaseX = isLeft ? stepX - (NODE_W + 76) : stepX + (NODE_W + 76);
+      const subEnd = placeSideTree(k, subBaseX, curY, side);
+      curY = Math.max(subEnd, curY + NODE_H + 40);
+    });
+
+    return {
+      width: direction === "both" ? 860 : 540,
+      height: curY - startY + 80,
+    };
   }
 
   function layoutRadialSubtree(rootId, centerX, centerY) {
@@ -238,7 +248,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       posMap.set(k, { x: kx, y: ky });
       styleMap.set(k, "default");
       const { sourceHandle, targetHandle } = getHandleForAngle(angle);
-      setPairEdge(rootId, k, sourceHandle, targetHandle, "bezier");
+      setPairEdge(rootId, k, sourceHandle, targetHandle);
 
       const grandKids = (childrenMap.get(k) || []).filter((g) => !placed.has(g));
       const gCount = grandKids.length;
@@ -254,7 +264,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
           });
           styleMap.set(g, "default");
           const gh = getHandleForAngle(gAngle);
-          setPairEdge(k, g, gh.sourceHandle, gh.targetHandle, "bezier");
+          setPairEdge(k, g, gh.sourceHandle, gh.targetHandle);
         });
       }
     });
@@ -263,7 +273,9 @@ export function computeLayout(mode, anchorId, nodes, edges) {
 
   const runOne = (id, x, y) => {
     if (mode === "flow") return layoutTreeSubtree(id, x, y, true);
-    if (mode === "spine") return layoutSpineSubtree(id, x, y);
+    if (mode === "spine") return layoutSpineSubtree(id, x, y, "right");
+    if (mode === "spine-left") return layoutSpineSubtree(id, x, y, "left");
+    if (mode === "spine-both") return layoutSpineSubtree(id, x, y, "both");
     if (mode === "radial") return layoutRadialSubtree(id, x, y);
     return layoutTreeSubtree(id, x, y, false);
   };
@@ -272,14 +284,14 @@ export function computeLayout(mode, anchorId, nodes, edges) {
     const anchor = nodeMap.get(String(anchorId));
     runOne(String(anchorId), anchor.position.x, anchor.position.y);
   } else {
-    let curX = 120;
+    let curX = mode === "spine-both" || mode === "spine-left" ? 420 : 120;
     let curY = 80;
     for (const r of roots) {
       const box = runOne(r, curX, curY);
       if (mode === "flow") {
         curY += Math.max(box.height, 220) + 90;
       } else {
-        curX += Math.max(box.width, 320) + 120;
+        curX += Math.max(box.width, 320) + 140;
       }
     }
   }

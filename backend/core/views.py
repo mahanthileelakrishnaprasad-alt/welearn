@@ -16,7 +16,7 @@ from .serializers import (ConnectionSerializer, RegisterSerializer, TechnologySe
 
 VALID_HANDLES = {"", "top", "right", "bottom", "left"}
 VALID_EDGE_TYPES = {"default", "bezier", "smoothstep", "straight", "spine"}
-VALID_NODE_STYLES = {"default", "spine", "hub"}
+VALID_NODE_STYLES = {"default", "spine", "spine-left", "hub"}
 VALID_STATUSES = {c[0] for c in Topic.Status.choices}
 
 
@@ -97,21 +97,28 @@ class BulkPositionsView(TechScoped, APIView):
                 node_ids = [int(n["id"]) for n in raw_nodes if str(n.get("id", "")).isdigit()]
                 existing = {t.id: t for t in Topic.objects.filter(technology=tech, id__in=node_ids)}
                 to_update = []
-                fields = {"position_x", "position_y"}
+                fields = set()
                 for item in raw_nodes:
                     nid = int(item["id"]) if str(item.get("id", "")).isdigit() else None
                     obj = existing.get(nid)
                     if not obj:
                         continue
-                    if "position_x" in item:
+                    changed = False
+                    if "position_x" in item and item["position_x"] is not None:
                         obj.position_x = float(item["position_x"])
-                    if "position_y" in item:
+                        fields.add("position_x")
+                        changed = True
+                    if "position_y" in item and item["position_y"] is not None:
                         obj.position_y = float(item["position_y"])
+                        fields.add("position_y")
+                        changed = True
                     if "node_style" in item and item["node_style"] in VALID_NODE_STYLES:
                         obj.node_style = item["node_style"]
                         fields.add("node_style")
-                    to_update.append(obj)
-                if to_update:
+                        changed = True
+                    if changed:
+                        to_update.append(obj)
+                if to_update and fields:
                     Topic.objects.bulk_update(to_update, list(fields))
 
             if raw_edges:

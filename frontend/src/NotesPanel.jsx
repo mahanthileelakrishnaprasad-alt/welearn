@@ -21,12 +21,20 @@ import {
   splitNotesAndResources,
 } from "./markdown.jsx";
 
+const NODE_STYLE_OPTIONS = [
+  ["default", "Standard"],
+  ["spine", "Timeline R"],
+  ["spine-left", "Timeline L"],
+  ["hub", "Radial Hub"],
+];
+
 export default function NotesPanel({
   node,
   allNodes = [],
   parentLinks = [],
   onAddParent,
   onRemoveParent,
+  onChangeStyle,
   isMobile,
   onSave,
   onDelete,
@@ -34,6 +42,7 @@ export default function NotesPanel({
 }) {
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState("TO_LEARN");
+  const [nodeStyle, setNodeStyle] = useState("default");
   const [definition, setDefinition] = useState("");
   const [body, setBody] = useState("");
   const [resources, setResources] = useState([]);
@@ -54,6 +63,7 @@ export default function NotesPanel({
     const parsed = splitNotesAndResources(node.data.notes || "");
     setTitle(node.data.label || "");
     setStatus(node.data.status || "TO_LEARN");
+    setNodeStyle(node.data.nodeStyle || "default");
     setDefinition(node.data.definition || "");
     setBody(parsed.body);
     setResources(parsed.resources);
@@ -68,6 +78,12 @@ export default function NotesPanel({
       setStatus(node.data.status);
     }
   }, [node?.data?.status]);
+
+  useEffect(() => {
+    if (node && (node.data.nodeStyle || "default") !== nodeStyle) {
+      setNodeStyle(node.data.nodeStyle || "default");
+    }
+  }, [node?.data?.nodeStyle]);
 
   useEffect(() => {
     return () => {
@@ -220,6 +236,37 @@ export default function NotesPanel({
 
       {/* Scrollable Editor / Preview Body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+        {/* Node Style Selector (remove/flip timeline or switch hub right here) */}
+        {onChangeStyle && (
+          <div className="mb-3">
+            <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-[var(--mute)]">
+              Card Style (Timeline / Hub)
+            </span>
+            <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-[#090C14] p-1">
+              {NODE_STYLE_OPTIONS.map(([k, lbl]) => {
+                const active = nodeStyle === k;
+                return (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => {
+                      setNodeStyle(k);
+                      onChangeStyle(String(node.id), k);
+                    }}
+                    className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-semibold transition ${
+                      active
+                        ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-300"
+                        : "border-transparent text-[var(--mute)] hover:text-white"
+                    }`}
+                  >
+                    {lbl}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <label className="mb-3 block">
           <span className="mb-1 block font-mono text-[10px] uppercase tracking-wider text-[var(--mute)]">
             Quick Definition (hover &amp; popup)

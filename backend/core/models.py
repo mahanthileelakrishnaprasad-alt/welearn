@@ -29,7 +29,8 @@ class Topic(models.Model):
 
     class NodeStyle(models.TextChoices):
         DEFAULT = "default", "Default"
-        SPINE = "spine", "Timeline Spine"
+        SPINE = "spine", "Timeline Spine (Right)"
+        SPINE_LEFT = "spine-left", "Timeline Spine (Left)"
         HUB = "hub", "Radial Hub"
 
     technology = models.ForeignKey(Technology, on_delete=models.CASCADE, related_name="topics")

@@ -7,7 +7,7 @@ import {
   getSmoothStepPath,
   getStraightPath,
 } from "reactflow";
-import { Check, ChevronDown, FileText, Link2, Minus, Plus } from "lucide-react";
+import { ArrowLeftRight, Check, ChevronDown, FileText, Link2, Minus, Plus, X } from "lucide-react";
 
 const STATUS_META = {
   TO_LEARN: { label: "To Learn", pill: "Pending", color: "#A78BFA" },
@@ -50,7 +50,9 @@ function TopicNodeImpl({ id, data, selected }) {
     data.onClearAutoRename?.();
   };
 
-  const isSpine = data.nodeStyle === "spine";
+  const isSpineRight = data.nodeStyle === "spine";
+  const isSpineLeft = data.nodeStyle === "spine-left";
+  const isSpine = isSpineRight || isSpineLeft;
   const isHub = data.nodeStyle === "hub";
   const hasNotes = Boolean(data.notes && data.notes.trim());
   const childCount = data.childCount || 0;
@@ -64,24 +66,71 @@ function TopicNodeImpl({ id, data, selected }) {
       className={`group relative transition-opacity duration-200 ${data.dimmed ? "opacity-25" : "opacity-100"}`}
       style={{ "--g": c }}
     >
-      {/* Timeline Spine left trunk + glowing milestone junction dot */}
+      {/* Interactive Timeline Milestone Badge — Left side (for right-side card) OR Right side (for left-side card) */}
       {isSpine && (
-        <div className="pointer-events-none absolute -left-[52px] top-0 flex h-full w-[52px] items-center">
-          <div
-            className="absolute left-[11px] -top-10 -bottom-10 w-[2.5px] rounded-full opacity-80"
-            style={{ background: `linear-gradient(180deg, ${c}55, ${c}, ${c}55)`, boxShadow: `0 0 12px ${c}88` }}
-          />
-          <div
-            className="relative z-10 grid h-6 w-6 place-items-center rounded-full border-2 bg-[#07090F]"
-            style={{ borderColor: c, boxShadow: `0 0 16px ${c}cc` }}
-          >
-            {data.status === "ALREADY_LEARNED" ? (
-              <Check size={12} style={{ color: c }} />
-            ) : (
-              <span className="h-2 w-2 rounded-full" style={{ background: c }} />
-            )}
+        <div
+          className={`nodrag absolute top-1/2 z-10 flex -translate-y-1/2 items-center ${
+            isSpineLeft ? "-right-[44px] flex-row-reverse" : "-left-[44px] flex-row"
+          } w-[44px]`}
+        >
+          {/* Clickable Milestone Dot (hover reveals flip / remove micro-controls) */}
+          <div className="group/spine relative flex items-center justify-center">
+            <button
+              type="button"
+              title="Click to flip timeline side (Left ↔ Right)"
+              aria-label="Flip timeline side"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onChangeStyle?.(id, isSpineLeft ? "spine" : "spine-left");
+              }}
+              className="grid h-6 w-6 place-items-center rounded-full border-2 bg-[#07090F] transition hover:scale-110"
+              style={{ borderColor: c, boxShadow: `0 0 12px ${c}99` }}
+            >
+              {data.status === "ALREADY_LEARNED" ? (
+                <Check size={12} style={{ color: c }} />
+              ) : (
+                <span className="h-2 w-2 rounded-full" style={{ background: c }} />
+              )}
+            </button>
+
+            {/* Quick Hover Actions on Milestone Dot: Flip Side & Remove Timeline */}
+            <div className="pointer-events-auto absolute -top-7 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/15 bg-[#0F131D] p-0.5 opacity-0 shadow-lg transition group-hover/spine:opacity-100 group-hover:opacity-100">
+              <button
+                type="button"
+                title="Flip Left ↔ Right"
+                aria-label="Flip timeline side"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onChangeStyle?.(id, isSpineLeft ? "spine" : "spine-left");
+                }}
+                className="grid h-4 w-4 place-items-center rounded-full text-cyan-300 hover:bg-cyan-500/20"
+              >
+                <ArrowLeftRight size={10} />
+              </button>
+              <button
+                type="button"
+                title="Remove timeline marker"
+                aria-label="Remove timeline marker"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onChangeStyle?.(id, "default");
+                }}
+                className="grid h-4 w-4 place-items-center rounded-full text-red-400 hover:bg-red-500/20"
+              >
+                <X size={10} />
+              </button>
+            </div>
           </div>
-          <div className="h-[2px] flex-1" style={{ background: `linear-gradient(90deg, ${c}, ${c}88)` }} />
+
+          {/* Short luminous arm into card edge (no double overlapping full-height bar) */}
+          <div
+            className="h-[2px] flex-1"
+            style={{
+              background: isSpineLeft
+                ? `linear-gradient(270deg, ${c}, ${c}55)`
+                : `linear-gradient(90deg, ${c}, ${c}55)`,
+            }}
+          />
         </div>
       )}
 
@@ -104,7 +153,7 @@ function TopicNodeImpl({ id, data, selected }) {
           data.status === "TO_MASTER" ? "node-live" : ""
         } ${isHub ? "rounded-2xl px-4 py-3" : ""}`}
       >
-        {/* 4-Side Loose Handles (8px visible dot + 44px touch target via CSS) */}
+        {/* 4-Side Loose Handles (8px visible dot + outward-only touch target via CSS) */}
         <Handle type="source" position={Position.Top} id="top" />
         <Handle type="source" position={Position.Right} id="right" />
         <Handle type="source" position={Position.Bottom} id="bottom" />
@@ -248,7 +297,7 @@ function TopicNodeImpl({ id, data, selected }) {
           )}
         </div>
 
-        {/* Hover '+' Quick Spawn & Arrange Trigger */}
+        {/* Hover '+' Quick Spawn & Arrange Trigger (placed on opposite side of spine-left dot so they never overlap) */}
         <button
           type="button"
           title="Add child, timeline step, multi-branch, or arrange"
@@ -257,7 +306,9 @@ function TopicNodeImpl({ id, data, selected }) {
             e.stopPropagation();
             data.onOpenSpawnMenu?.(id, e);
           }}
-          className="nodrag absolute -right-3 top-1/2 z-10 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-cyan-400/70 bg-[#0F131D] text-cyan-300 opacity-90 shadow-[0_0_12px_rgba(34,211,238,0.45)] transition hover:scale-110 hover:bg-cyan-400 hover:text-[#07090F] sm:opacity-0 sm:group-hover:opacity-100"
+          className={`nodrag absolute top-1/2 z-10 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-cyan-400/70 bg-[#0F131D] text-cyan-300 opacity-90 shadow-[0_0_12px_rgba(34,211,238,0.45)] transition hover:scale-110 hover:bg-cyan-400 hover:text-[#07090F] sm:opacity-0 sm:group-hover:opacity-100 ${
+            isSpineLeft ? "-left-3" : "-right-3"
+          }`}
         >
           <Plus size={13} />
         </button>
@@ -305,20 +356,20 @@ function HybridEdgeImpl({
   return (
     <g className="react-flow__edge">
       {!data.lite && (
-      <defs>
-        <linearGradient
-          id={gradId}
-          gradientUnits="userSpaceOnUse"
-          x1={sourceX}
-          y1={sourceY}
-          x2={targetX}
-          y2={targetY}
-        >
-          <stop offset="0%" stopColor={srcColor} stopOpacity="0.95" />
-          <stop offset="50%" stopColor={tgtColor} stopOpacity="1" />
-          <stop offset="100%" stopColor={tgtColor} stopOpacity="0.98" />
-        </linearGradient>
-      </defs>
+        <defs>
+          <linearGradient
+            id={gradId}
+            gradientUnits="userSpaceOnUse"
+            x1={sourceX}
+            y1={sourceY}
+            x2={targetX}
+            y2={targetY}
+          >
+            <stop offset="0%" stopColor={srcColor} stopOpacity="0.95" />
+            <stop offset="50%" stopColor={tgtColor} stopOpacity="1" />
+            <stop offset="100%" stopColor={tgtColor} stopOpacity="0.98" />
+          </linearGradient>
+        </defs>
       )}
 
       {/* Wide invisible hit target for easy click / double-click */}
@@ -362,10 +413,10 @@ function HybridEdgeImpl({
         }}
       />
 
-      {/* Traveling Glowing Energy Pulse Bead along the connection */}
+      {/* Traveling Glowing Energy Pulse Bead on selected animated connection */}
       {isAnimated && selected && !dimmed && edgePath && (
         <g style={{ pointerEvents: "none" }}>
-          <circle r={selected ? 4.2 : 3.2} fill={selected ? "#F472B6" : tgtColor} opacity="0.85">
+          <circle r={4.2} fill="#F472B6" opacity="0.85">
             <animateMotion dur="2.2s" repeatCount="indefinite" path={edgePath} />
           </circle>
           <circle r="1.4" fill="#FFFFFF" opacity="0.95">
@@ -374,7 +425,7 @@ function HybridEdgeImpl({
         </g>
       )}
 
-      {/* Glowing Anchor Terminal Dots */}
+      {/* Anchor Terminal Dots */}
       {!dimmed && (selected || !data.lite) && (
         <>
           <circle cx={sourceX} cy={sourceY} r="2.6" fill={selected ? "#F472B6" : srcColor} opacity="0.8" style={{ pointerEvents: "none" }} />
