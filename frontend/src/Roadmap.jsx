@@ -69,6 +69,25 @@ function readJSON(key, fallback) {
   }
 }
 
+// Shallow (1-level deep) equality so unchanged nodes/edges keep the SAME object and React skips them.
+function dataEqual(a, b) {
+  if (a === b) return true;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) {
+    const x = a[k], y = b[k];
+    if (Object.is(x, y)) continue;
+    if (x && y && typeof x === "object" && typeof y === "object") {
+      const xa = Object.keys(x);
+      if (xa.length !== Object.keys(y).length) return false;
+      for (const kk of xa) if (!Object.is(x[kk], y[kk])) return false;
+      continue;
+    }
+    return false;
+  }
+  return true;
+}
+
 function useIsMobile() {
   const [m, setM] = useState(() => (typeof window !== "undefined" ? window.innerWidth < 768 : false));
   useEffect(() => {
@@ -81,6 +100,10 @@ function useIsMobile() {
 
 function RoadmapInner({ techId, title, onClose, onChange }) {
   const isMobile = useIsMobile();
+  useEffect(() => {   // pause the page background animation while the map is open
+    document.body.classList.add("map-open");
+    return () => document.body.classList.remove("map-open");
+  }, []);
   const rf = useReactFlow();
   const toast = useToast();
   const base = `/technologies/${techId}`;
@@ -99,7 +122,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
   // Style preferences persisted per technology
   const [stylePref, setStylePref] = useState(() =>
-    readJSON(`wl_style_${techId}`, { defaultEdgeType: "bezier", defaultAnimated: true })
+    readJSON(`wl_style_${techId}`, { defaultEdgeType: "bezier", defaultAnimated: false })
   );
 
   // Collapsed branches persisted per technology on device
@@ -122,7 +145,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   const [showImport, setShowImport] = useState(false);
   const [importText, setImportText] = useState("");
   const [showHelp, setShowHelp] = useState(false);
-  const [showMiniMap, setShowMiniMap] = useState(true);
+  const [showMiniMap, setShowMiniMap] = useState(false);
   const [panLocked, setPanLocked] = useState(() => (typeof window !== "undefined" ? window.innerWidth < 768 : false));
   const [showPinchHint, setShowPinchHint] = useState(() => {
     if (typeof window === "undefined") return false;
@@ -731,12 +754,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   );
 
   // Drag Parent -> EVERY Child & Descendant moves together with exact relative position (Alt+Drag or Move Group OFF moves single node)
+  const dragRaf = useRef(0);
   const onNodeDragStart = useCallback(
     (ev, draggedNode) => {
-      setQuickPopup(null);
-      setSpawnMenu(null);
-      setEdgeInspector(null);
-      setTip(null);
+      wrapRef.current?.classList.add("is-moving");
+      // functional no-op updates bail out of re-rendering this big component at drag start
+      setQuickPopup((p) => (p ? null : p));
+      setSpawnMenu((p) => (p ? null : p));
+      setEdgeInspector((p) => (p ? null : p));
+      setTip((p) => (p ? null : p));
       const startPositions = new Map(rawNodes.map((n) => [String(n.id), { ...n.position }]));
       const moveSubtree = moveGroup && !ev.altKey;
       const descendants = moveSubtree ? getDescendants(draggedNode.id, rawEdges) : new Set();
@@ -757,20 +783,27 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       if (!ctx || !ctx.descendants.size) return;
       const dx = draggedNode.position.x - ctx.origin.x;
       const dy = draggedNode.position.y - ctx.origin.y;
-      setNodes((prev) =>
-        prev.map((n) => {
-          if (!ctx.descendants.has(String(n.id))) return n;
-          const orig = ctx.startPositions.get(String(n.id));
-          if (!orig) return n;
-          return { ...n, position: { x: Math.round(orig.x + dx), y: Math.round(orig.y + dy) } };
-        })
-      );
+      // at most one subtree update per animation frame
+      if (dragRaf.current) cancelAnimationFrame(dragRaf.current);
+      dragRaf.current = requestAnimationFrame(() => {
+        dragRaf.current = 0;
+        setNodes((prev) =>
+          prev.map((n) => {
+            if (!ctx.descendants.has(String(n.id))) return n;
+            const orig = ctx.startPositions.get(String(n.id));
+            if (!orig) return n;
+            return { ...n, position: { x: Math.round(orig.x + dx), y: Math.round(orig.y + dy) } };
+          })
+        );
+      });
     },
     [setNodes]
   );
 
   const onNodeDragStop = useCallback(
     async (_, draggedNode) => {
+      wrapRef.current?.classList.remove("is-moving");
+      if (dragRaf.current) { cancelAnimationFrame(dragRaf.current); dragRaf.current = 0; }
       const ctx = dragCtxRef.current;
       dragCtxRef.current = null;
       const dx = ctx ? draggedNode.position.x - ctx.origin.x : 0;
@@ -878,103 +911,120 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [rawEdges]
   );
 
-  // Sync visible ReactFlow nodes & edges
+  // Stable handlers (latest-ref pattern): node/edge `data` stays referentially equal between syncs
+  const latest = useRef({});
+  latest.current = { handleRename, handleCycleStatus, handleToggleCollapse, openSpawnMenuForNode, openEdgeInspector };
+  const stable = useMemo(
+    () => ({
+      onClearAutoRename: () => setAutoRenameId(null),
+      onRename: (...a) => latest.current.handleRename(...a),
+      onCycleStatus: (...a) => latest.current.handleCycleStatus(...a),
+      onOpenNotes: (id) => {
+        setQuickPopup(null);
+        setSpawnMenu(null);
+        setNotesNodeId(String(id));
+        setSelectedNodeId(String(id));
+      },
+      onToggleCollapse: (...a) => latest.current.handleToggleCollapse(...a),
+      onOpenSpawnMenu: (...a) => latest.current.openSpawnMenuForNode(...a),
+      onSelectEdge: (eid, ev) => latest.current.openEdgeInspector(eid, ev, false),
+      onEditLabel: (eid, ev) => latest.current.openEdgeInspector(eid, ev, true),
+    }),
+    []
+  );
+  const lite = rawEdges.length > 30; // big maps: switch off per-edge glow/animation
+
+  // Sync visible ReactFlow nodes & edges (only CHANGED nodes/edges get new objects)
   useEffect(() => {
-    const visNodes = rawNodes
-      .filter((n) => !hiddenIds.has(String(n.id)))
-      .map((n) => {
-        const nid = String(n.id);
-        const kids = childrenMap.get(nid) || [];
-        const dimmed = statusFilter !== "ALL" && n.data.status !== statusFilter;
-        return {
-          ...n,
-          selected: String(selectedNodeId) === nid,
-          data: {
-            ...n.data,
-            dimmed,
-            highlighted: String(highlightId) === nid,
-            childCount: kids.length,
-            parentCount: incomingCountMap.get(nid) || 0,
-            collapsed: Boolean(collapsedMap[nid]),
-            hiddenCount: hiddenCountByParent.get(nid) || kids.length,
-            branchStats: branchStats.get(nid),
-            autoRenameId,
-            onClearAutoRename: () => setAutoRenameId(null),
-            onRename: handleRename,
-            onCycleStatus: handleCycleStatus,
-            onOpenNotes: (id) => {
-              setQuickPopup(null);
-              setSpawnMenu(null);
-              setNotesNodeId(String(id));
-              setSelectedNodeId(String(id));
-            },
-            onToggleCollapse: handleToggleCollapse,
-            onOpenSpawnMenu: openSpawnMenuForNode,
-          },
-        };
+    const visNodes = [];
+    const visIds = new Set();
+    for (const n of rawNodes) {
+      const nid = String(n.id);
+      if (hiddenIds.has(nid)) continue;
+      visIds.add(nid);
+      const kids = childrenMap.get(nid) || [];
+      visNodes.push({
+        ...n,
+        selected: String(selectedNodeId) === nid,
+        data: {
+          ...n.data,
+          dimmed: statusFilter !== "ALL" && n.data.status !== statusFilter,
+          highlighted: String(highlightId) === nid,
+          childCount: kids.length,
+          parentCount: incomingCountMap.get(nid) || 0,
+          collapsed: Boolean(collapsedMap[nid]),
+          hiddenCount: hiddenCountByParent.get(nid) || kids.length,
+          branchStats: branchStats.get(nid),
+          autoRenameId,
+          onClearAutoRename: stable.onClearAutoRename,
+          onRename: stable.onRename,
+          onCycleStatus: stable.onCycleStatus,
+          onOpenNotes: stable.onOpenNotes,
+          onToggleCollapse: stable.onToggleCollapse,
+          onOpenSpawnMenu: stable.onOpenSpawnMenu,
+        },
       });
+    }
 
-    const visIds = new Set(visNodes.map((n) => String(n.id)));
-    const visEdges = rawEdges
-      .filter((e) => visIds.has(String(e.source)) && visIds.has(String(e.target)))
-      .map((e) => {
-        const srcNode = nodeMap.get(String(e.source));
-        const tgtNode = nodeMap.get(String(e.target));
-        const inferred = inferHandles(srcNode, tgtNode);
-        const sourceColor = STATUS_HEX[srcNode?.data?.status] || "#38BDF8";
-        const targetColor = STATUS_HEX[tgtNode?.data?.status] || "#38BDF8";
-        const dimmed =
-          statusFilter !== "ALL" &&
-          srcNode?.data?.status !== statusFilter &&
-          tgtNode?.data?.status !== statusFilter;
-        return {
-          ...e,
-          type: "hybrid",
-          animated:
-            e.data?.animated !== null && e.data?.animated !== undefined
-              ? Boolean(e.data.animated)
-              : Boolean(stylePref.defaultAnimated),
-          sourceHandle: e.sourceHandle || inferred.sourceHandle,
-          targetHandle: e.targetHandle || inferred.targetHandle,
-          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: targetColor },
-          data: {
-            ...e.data,
-            defaultEdgeType: stylePref.defaultEdgeType,
-            defaultAnimated: stylePref.defaultAnimated,
-            sourceColor,
-            targetColor,
-            strokeColor: targetColor,
-            dimmed,
-            onSelectEdge: (eid, ev) => openEdgeInspector(eid, ev, false),
-            onEditLabel: (eid, ev) => openEdgeInspector(eid, ev, true),
-          },
-        };
+    const visEdges = [];
+    for (const e of rawEdges) {
+      if (!visIds.has(String(e.source)) || !visIds.has(String(e.target))) continue;
+      const srcNode = nodeMap.get(String(e.source));
+      const tgtNode = nodeMap.get(String(e.target));
+      const inferred = inferHandles(srcNode, tgtNode);
+      const sourceColor = STATUS_HEX[srcNode?.data?.status] || "#38BDF8";
+      const targetColor = STATUS_HEX[tgtNode?.data?.status] || "#38BDF8";
+      const dimmed =
+        statusFilter !== "ALL" && srcNode?.data?.status !== statusFilter && tgtNode?.data?.status !== statusFilter;
+      const animated =
+        !lite &&
+        (e.data?.animated !== null && e.data?.animated !== undefined
+          ? Boolean(e.data.animated)
+          : Boolean(stylePref.defaultAnimated));
+      visEdges.push({
+        ...e,
+        type: "hybrid",
+        animated,
+        sourceHandle: e.sourceHandle || inferred.sourceHandle,
+        targetHandle: e.targetHandle || inferred.targetHandle,
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: targetColor },
+        data: {
+          ...e.data,
+          defaultEdgeType: stylePref.defaultEdgeType,
+          defaultAnimated: stylePref.defaultAnimated,
+          lite,
+          sourceColor,
+          targetColor,
+          strokeColor: targetColor,
+          dimmed,
+          onSelectEdge: stable.onSelectEdge,
+          onEditLabel: stable.onEditLabel,
+        },
       });
+    }
 
-    setNodes(visNodes);
-    setEdges(visEdges);
+    setNodes((prev) => {
+      const pm = new Map(prev.map((p) => [p.id, p]));
+      return visNodes.map((v) => {
+        const p = pm.get(v.id);
+        if (!p) return v;
+        if (dataEqual(p.data, v.data) && p.selected === v.selected && p.position.x === v.position.x && p.position.y === v.position.y) return p;
+        return { ...p, ...v }; // keep RF's measured width/height
+      });
+    });
+    setEdges((prev) => {
+      const pm = new Map(prev.map((p) => [p.id, p]));
+      return visEdges.map((v) => {
+        const p = pm.get(v.id);
+        return p && p.type === v.type && p.animated === v.animated && p.sourceHandle === v.sourceHandle &&
+          p.targetHandle === v.targetHandle && p.markerEnd?.color === v.markerEnd.color && dataEqual(p.data, v.data)
+          ? p
+          : v;
+      });
+    });
   }, [
-    rawNodes,
-    rawEdges,
-    hiddenIds,
-    childrenMap,
-    incomingCountMap,
-    branchStats,
-    collapsedMap,
-    hiddenCountByParent,
-    statusFilter,
-    selectedNodeId,
-    highlightId,
-    autoRenameId,
-    stylePref,
-    nodeMap,
-    handleRename,
-    handleCycleStatus,
-    handleToggleCollapse,
-    openSpawnMenuForNode,
-    openEdgeInspector,
-    setNodes,
-    setEdges,
+    rawNodes, rawEdges, hiddenIds, childrenMap, incomingCountMap, branchStats, collapsedMap, hiddenCountByParent,
+    statusFilter, selectedNodeId, highlightId, autoRenameId, stylePref, nodeMap, lite, stable, setNodes, setEdges,
   ]);
 
   // Keyboard shortcuts
@@ -1291,7 +1341,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       style={{ paddingTop: "env(safe-area-inset-top)" }}
     >
       {/* Top Studio Header */}
-      <header className="relative z-40 flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#090C14]/95 px-3 py-2.5 backdrop-blur-md sm:px-4">
+      <header className="relative z-40 flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#090C14]/95 px-3 py-2.5 sm:px-4">
         <div className="min-w-0 flex-1 sm:flex-none sm:max-w-[200px]">
           <p className="font-mono text-[10px] uppercase tracking-[.2em] text-cyan-400/80">Roadmap Studio</p>
           <h2 className="truncate text-base font-extrabold sm:text-lg">{title}</h2>
@@ -1514,7 +1564,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   <button
                     type="button"
                     onClick={() => openCreateModal({ parentIds: selectedNodeId ? [selectedNodeId] : [], style: "default" })}
-                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/45 bg-[#121927]/90 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 shadow-[0_8px_24px_-10px_rgba(34,211,238,0.45)] backdrop-blur-md transition hover:bg-cyan-500/20"
+                    className="flex items-center gap-1.5 rounded-xl border border-cyan-400/45 bg-[#121927]/90 px-3.5 py-1.5 text-xs font-semibold text-cyan-300 shadow-[0_8px_24px_-10px_rgba(34,211,238,0.45)] transition hover:bg-cyan-500/20"
                   >
                     <Plus size={15} /> {selectedNodeId ? "Add Child" : "Add Node"}
                   </button>
@@ -1527,7 +1577,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                         ? "Dragging a parent moves all its child nodes together (hold Alt for single node)"
                         : "Dragging moves only the selected single node"
                     }
-                    className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium backdrop-blur-md transition ${
+                    className={`flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-medium transition ${
                       moveGroup
                         ? "border-emerald-400/40 bg-emerald-500/12 text-emerald-300"
                         : "border-white/10 bg-[#0F131D]/85 text-[var(--mute)] hover:text-white"
@@ -1540,7 +1590,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                   <button
                     type="button"
                     onClick={() => setShowMiniMap((v) => !v)}
-                    className="rounded-xl border border-white/10 bg-[#0F131D]/85 px-2.5 py-1.5 text-xs text-[var(--mute)] backdrop-blur-md hover:text-white"
+                    className="rounded-xl border border-white/10 bg-[#0F131D]/85 px-2.5 py-1.5 text-xs text-[var(--mute)] hover:text-white"
                   >
                     {showMiniMap ? "Hide MiniMap" : "Show MiniMap"}
                   </button>
@@ -1583,6 +1633,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                 panOnDrag={true}
                 minZoom={0.2}
                 maxZoom={2.4}
+                onlyRenderVisibleElements={nodes.length > 60}
+                nodeDragThreshold={isMobile ? 6 : 2}
+                selectNodesOnDrag={false}
+                onMoveStart={() => wrapRef.current?.classList.add("is-moving")}
+                onMoveEnd={() => wrapRef.current?.classList.remove("is-moving")}
                 onNodesChange={onNodesChange}
                 onEdgesChange={onEdgesChange}
                 onConnect={onConnect}

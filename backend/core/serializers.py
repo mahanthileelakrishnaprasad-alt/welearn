@@ -24,9 +24,9 @@ class TechnologySerializer(serializers.ModelSerializer):
 
     def get_counts(self, obj):
         c = {"TO_LEARN": 0, "TO_MASTER": 0, "ALREADY_LEARNED": 0}
-        for s in obj.topics.values_list("status", flat=True):
-            if s in c:
-                c[s] += 1
+        for t in obj.topics.all():  # uses the prefetched rows: no extra query per technology
+            if t.status in c:
+                c[t.status] += 1
         return c
 
 

@@ -68,7 +68,7 @@ body::before {
 .hero-orb {
   position: absolute;
   border-radius: 9999px;
-  filter: blur(88px);
+  filter: blur(64px);
   pointer-events: none;
   opacity: 0.42;
   animation: orbFloat 16s ease-in-out infinite alternate;
@@ -97,7 +97,7 @@ body::before {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shineMove 6s linear infinite;
+  animation: none;
 }
 @keyframes shineMove { to { background-position: 250% 0; } }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -119,8 +119,7 @@ h1, h2, h3 { letter-spacing: -.022em; }
   box-shadow: 0 28px 70px -24px #000, 0 0 0 1px rgba(56, 189, 248, .10);
 }
 .glass {
-  background: rgba(15, 19, 29, .92);
-  backdrop-filter: blur(16px);
+  background: rgba(15, 19, 29, .97);
   border: 1px solid rgba(255, 255, 255, .11);
   border-radius: 14px;
   box-shadow: 0 18px 46px -16px #000;
@@ -212,11 +211,13 @@ h1, h2, h3 { letter-spacing: -.022em; }
 /* React Flow */
 .react-flow__attribution { display: none; }
 .react-flow__pane { background: transparent !important; }
-@keyframes pulseGlow {
-  0%, 100% { box-shadow: 0 0 16px -6px var(--g); }
-  50% { box-shadow: 0 0 30px -3px var(--g); }
+/* In-progress glow: animate OPACITY of a static shadow layer (GPU-friendly) instead of box-shadow */
+.node-live { position: relative; }
+.node-live::after {
+  content: ""; position: absolute; inset: -2px; border-radius: inherit; pointer-events: none;
+  box-shadow: 0 0 28px -2px var(--g); opacity: .15; animation: glowPulse 2.8s ease-in-out infinite;
 }
-.node-live { animation: pulseGlow 2.8s ease-in-out infinite; }
+@keyframes glowPulse { 50% { opacity: .85; } }
 @keyframes dashFlow {
   from { stroke-dashoffset: 28; }
   to { stroke-dashoffset: 0; }
@@ -234,11 +235,12 @@ h1, h2, h3 { letter-spacing: -.022em; }
   transition: background .15s, box-shadow .15s, opacity .15s, transform .15s;
 }
 /* 44x44px invisible touch hit area around 8px visible dot */
-.react-flow__handle::after {
-  content: "";
-  position: absolute;
-  inset: -14px;
-}
+/* Hit areas extend OUTWARD only, so the node body stays free for tap-hold-drag */
+.react-flow__handle::after { content: ""; position: absolute; }
+.react-flow__handle-top::after    { inset: -14px -14px -2px -14px; }
+.react-flow__handle-bottom::after { inset: -2px -14px -14px -14px; }
+.react-flow__handle-left::after   { inset: -14px -2px -14px -14px; }
+.react-flow__handle-right::after  { inset: -14px -14px -14px -2px; }
 .react-flow__node:hover .react-flow__handle,
 .react-flow__node.selected .react-flow__handle,
 .react-flow__handle.connectingfrom,
@@ -254,7 +256,6 @@ h1, h2, h3 { letter-spacing: -.022em; }
   gap: 2px;
   padding: 4px;
   background: rgba(15, 19, 29, .92);
-  backdrop-filter: blur(12px);
   border: 1px solid rgba(255, 255, 255, .10);
   border-radius: 9999px;
   box-shadow: 0 10px 30px -12px #000;
@@ -279,7 +280,10 @@ h1, h2, h3 { letter-spacing: -.022em; }
 
 /* Mobile ergonomics */
 @media (pointer: coarse), (max-width: 767px) {
-  .react-flow__handle::after { inset: -18px; }
+  .react-flow__handle-top::after    { inset: -20px -20px -2px -20px; }
+  .react-flow__handle-bottom::after { inset: -2px -20px -20px -20px; }
+  .react-flow__handle-left::after   { inset: -20px -2px -20px -20px; }
+  .react-flow__handle-right::after  { inset: -20px -20px -20px -2px; }
   .touch-target { min-width: 44px; min-height: 44px; }
 }
 
@@ -291,4 +295,13 @@ h1, h2, h3 { letter-spacing: -.022em; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+}
+
+/* Performance: stop decorative motion while panning / zooming / dragging, and behind the map */
+.is-moving .react-flow__edge-path, .is-moving .edge-halo { animation: none !important; }
+.is-moving .node-live::after { animation-play-state: paused; }
+body.map-open::before { animation: none; }
+.studio-bg .shine-text { animation: shineMove 8s linear infinite; }
+@media (pointer: coarse) {
+  body::before, .hero-orb { animation: none; }
 }

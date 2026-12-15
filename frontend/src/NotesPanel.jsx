@@ -454,7 +454,7 @@ export default function NotesPanel({
 
   if (isMobile) {
     return (
-      <div className="fade-in fixed inset-0 z-[70] flex items-end bg-black/65 backdrop-blur-sm" onClick={handleClose}>
+      <div className="fade-in fixed inset-0 z-[70] flex items-end bg-black/65" onClick={handleClose}>
         <div
           className="sheet-up h-[85vh] w-full overflow-hidden rounded-t-2xl border-t border-white/15 bg-[#0F131D] shadow-2xl"
           onClick={(e) => e.stopPropagation()}

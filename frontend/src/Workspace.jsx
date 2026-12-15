@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, CheckCircle2, FileText, GripVertical, Inbox, Pencil, Plus, Search } from "lucide-react";
 import { api } from "./api";
 import { Modal, Sortable, SortableList, STATUS, TopicForm, useOverlayParam, useToast } from "./ui.jsx";
-import Roadmap from "./Roadmap.jsx";
+const Roadmap = lazy(() => import("./Roadmap.jsx"));
 
 const MOVE = {
   TO_LEARN: [ArrowLeft, "Move to To Learn"],
@@ -183,7 +183,11 @@ export default function Workspace({ techId, title, onChange, initialStatus, high
         })}
       </div>
       <TopicList key={tab} techId={techId} status={tab} onChange={onChange} highlightId={highlightId} reloadKey={reloadKey} />
-      {map && <Roadmap techId={techId} title={title} onClose={closeMap} onChange={handleRoadmapChange} />}
+      {map && (
+        <Suspense fallback={<div className="fixed inset-0 z-[55] grid place-items-center bg-[#090B10] font-mono text-sm text-[var(--mute)]">Loading roadmap…</div>}>
+          <Roadmap techId={techId} title={title} onClose={closeMap} onChange={handleRoadmapChange} />
+        </Suspense>
+      )}
     </div>
   );
 }

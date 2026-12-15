@@ -119,7 +119,7 @@ function Auth() {
       <div className="relative z-10 grid w-full max-w-5xl items-center gap-8 lg:grid-cols-12">
         {/* Left Studio Showcase */}
         <div className="rise hidden space-y-6 lg:col-span-7 lg:block">
-          <div className="inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-cyan-200 backdrop-blur-md">
+          <div className="inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-cyan-200">
             <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]" />
             <span>WeLearn Studio · Hybrid Learning Workspace</span>
           </div>
@@ -135,7 +135,7 @@ function Auth() {
           </div>
 
           {/* Decorative Live-Style Mini Node Graph Preview */}
-          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F1A]/85 p-5 shadow-2xl backdrop-blur-xl">
+          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F1A]/85 p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between text-[11px] font-mono text-slate-400">
               <span className="flex items-center gap-1.5 text-cyan-300">
                 <Sparkles size={12} /> PYTHON HYBRID MAP
@@ -191,7 +191,7 @@ function Auth() {
               [Layers, "Markdown Studio", "Code blocks, auto-save & linked resources."],
               [ShieldCheck, "GitHub Sync", "SQLite backups you fully own & control."],
             ].map(([Icon, heading, desc]) => (
-              <div key={heading} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 backdrop-blur-sm">
+              <div key={heading} className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3">
                 <Icon size={16} className="mb-1.5 text-cyan-400" />
                 <div className="text-xs font-bold text-slate-100">{heading}</div>
                 <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{desc}</p>
@@ -623,7 +623,7 @@ function Shell({ children, search, setSearch, right }) {
   return (
     <div className="flex min-h-screen">
       {/* Desktop Left Studio Rail */}
-      <aside className="sticky top-0 hidden h-screen w-[68px] flex-col items-center gap-3 border-r border-white/[0.06] bg-[#080B12]/95 py-4 backdrop-blur-md sm:flex">
+      <aside className="sticky top-0 hidden h-screen w-[68px] flex-col items-center gap-3 border-r border-white/[0.06] bg-[#080B12]/95 py-4 sm:flex">
         <Link to="/dashboard" aria-label="WeLearn Home" className="mb-2">
           <BrandMark size={38} />
         </Link>
@@ -658,7 +658,7 @@ function Shell({ children, search, setSearch, right }) {
 
       {/* Main Column */}
       <div className="min-w-0 flex-1 pb-20 sm:pb-0">
-        <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-white/[0.06] bg-[#070A12]/85 px-4 py-3 backdrop-blur-xl sm:px-6">
+        <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-white/[0.06] bg-[#070A12]/85 px-4 py-3 sm:px-6">
           <Link to="/dashboard" className="flex items-center gap-2 text-lg font-extrabold sm:text-xl">
             <span className="sm:hidden"><BrandMark size={30} /></span>
             <span><span className="shine-text">We</span>Learn</span>
@@ -680,7 +680,7 @@ function Shell({ children, search, setSearch, right }) {
       </div>
 
       {/* Mobile Bottom Dock */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-white/[0.08] bg-[#080B12]/95 py-2 backdrop-blur-xl sm:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 flex justify-around border-t border-white/[0.08] bg-[#080B12]/95 py-2 sm:hidden">
         {items.map(([I, to, l]) => {
           const active = to === "/dashboard" ? loc.pathname.startsWith("/dashboard") : loc.pathname === "/";
           return (
@@ -1090,7 +1090,7 @@ function Dashboard() {
 
       {drawer && (
         <div
-          className="fade-in fixed inset-0 z-40 bg-black/65 backdrop-blur-sm"
+          className="fade-in fixed inset-0 z-40 bg-black/65"
           onClick={() => { closeDrawer(); load(); }}
         >
           <aside

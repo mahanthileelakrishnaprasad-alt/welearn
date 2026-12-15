@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import {
   EdgeLabelRenderer,
   Handle,
@@ -17,7 +17,7 @@ const STATUS_META = {
 
 const PCT = { TO_LEARN: 0, TO_MASTER: 55, ALREADY_LEARNED: 100 };
 
-export function TopicNode({ id, data, selected }) {
+function TopicNodeImpl({ id, data, selected }) {
   const meta = STATUS_META[data.status] || STATUS_META.TO_LEARN;
   const c = meta.color;
   const pct = PCT[data.status] ?? 0;
@@ -100,7 +100,7 @@ export function TopicNode({ id, data, selected }) {
                 ? `0 0 0 1px ${c}55, 0 0 34px -4px ${c}88`
                 : `0 12px 26px -14px rgba(0,0,0,0.9), 0 0 20px -10px ${c}aa`,
         }}
-        className={`relative min-w-[190px] max-w-[238px] rounded-xl border px-3.5 py-2.5 text-sm backdrop-blur-md transition-shadow ${
+        className={`relative min-w-[190px] max-w-[238px] rounded-xl border px-3.5 py-2.5 text-sm transition-shadow ${
           data.status === "TO_MASTER" ? "node-live" : ""
         } ${isHub ? "rounded-2xl px-4 py-3" : ""}`}
       >
@@ -266,7 +266,7 @@ export function TopicNode({ id, data, selected }) {
   );
 }
 
-export function HybridEdge({
+function HybridEdgeImpl({
   id,
   sourceX,
   sourceY,
@@ -281,7 +281,7 @@ export function HybridEdge({
   const effectiveType =
     data.edgeType && data.edgeType !== "default" ? data.edgeType : (data.defaultEdgeType || "bezier");
   const isAnimated =
-    data.animated !== null && data.animated !== undefined ? data.animated : Boolean(data.defaultAnimated);
+    !data.lite && (data.animated !== null && data.animated !== undefined ? data.animated : Boolean(data.defaultAnimated));
   const srcColor = data.sourceColor || "#38BDF8";
   const tgtColor = data.targetColor || data.strokeColor || "#38BDF8";
   const gradId = `wl-edge-grad-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -299,11 +299,12 @@ export function HybridEdge({
     [edgePath, labelX, labelY] = getBezierPath({ ...params, curvature: 0.36 });
   }
 
-  const strokeRef = selected ? "#F472B6" : `url(#${gradId})`;
+  const strokeRef = selected ? "#F472B6" : data.lite ? tgtColor : `url(#${gradId})`;
   const dimmed = Boolean(data.dimmed);
 
   return (
     <g className="react-flow__edge">
+      {!data.lite && (
       <defs>
         <linearGradient
           id={gradId}
@@ -318,6 +319,7 @@ export function HybridEdge({
           <stop offset="100%" stopColor={tgtColor} stopOpacity="0.98" />
         </linearGradient>
       </defs>
+      )}
 
       {/* Wide invisible hit target for easy click / double-click */}
       <path
@@ -337,6 +339,7 @@ export function HybridEdge({
         strokeLinecap="round"
         className="edge-halo"
         style={{
+          display: data.lite && !selected ? "none" : undefined,
           opacity: dimmed ? 0.03 : selected ? 0.36 : 0.16,
           pointerEvents: "none",
         }}
@@ -356,14 +359,11 @@ export function HybridEdge({
           strokeDasharray: isAnimated ? "8 6" : "none",
           animation: isAnimated ? "dashFlow 1s linear infinite" : "none",
           opacity: dimmed ? 0.14 : 0.94,
-          filter: selected
-            ? "drop-shadow(0 0 8px rgba(244,114,182,0.85))"
-            : `drop-shadow(0 0 5px ${tgtColor}66)`,
         }}
       />
 
       {/* Traveling Glowing Energy Pulse Bead along the connection */}
-      {isAnimated && !dimmed && edgePath && (
+      {isAnimated && selected && !dimmed && edgePath && (
         <g style={{ pointerEvents: "none" }}>
           <circle r={selected ? 4.2 : 3.2} fill={selected ? "#F472B6" : tgtColor} opacity="0.85">
             <animateMotion dur="2.2s" repeatCount="indefinite" path={edgePath} />
@@ -375,7 +375,7 @@ export function HybridEdge({
       )}
 
       {/* Glowing Anchor Terminal Dots */}
-      {!dimmed && (
+      {!dimmed && (selected || !data.lite) && (
         <>
           <circle cx={sourceX} cy={sourceY} r="2.6" fill={selected ? "#F472B6" : srcColor} opacity="0.8" style={{ pointerEvents: "none" }} />
           <circle cx={targetX} cy={targetY} r="2.6" fill={selected ? "#F472B6" : tgtColor} opacity="0.9" style={{ pointerEvents: "none" }} />
@@ -400,7 +400,7 @@ export function HybridEdge({
               data.onSelectEdge?.(id, e);
             }}
             title="Double-click to edit label"
-            className={`nodrag nopan cursor-pointer rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold shadow-lg backdrop-blur-md transition ${
+            className={`nodrag nopan cursor-pointer rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold shadow-lg transition ${
               selected
                 ? "border-pink-400 bg-pink-500/20 text-pink-200"
                 : "border-white/15 bg-[#0F131D]/92 text-slate-100 hover:border-cyan-400/70"
@@ -413,3 +413,6 @@ export function HybridEdge({
     </g>
   );
 }
+
+export const TopicNode = memo(TopicNodeImpl);
+export const HybridEdge = memo(HybridEdgeImpl);

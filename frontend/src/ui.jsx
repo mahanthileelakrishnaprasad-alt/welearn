@@ -13,7 +13,7 @@ export const STATUS = {
 export function Modal({ title, onClose, children }) {
   useBackClose(onClose);
   return (
-    <div className="fixed inset-0 z-[80] grid place-items-center fade-in bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-[80] grid place-items-center fade-in bg-black/60 p-4" onMouseDown={onClose}>
       <div className="panel pop max-h-[90vh] w-full max-w-md overflow-y-auto p-5" onMouseDown={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-semibold">{title}</h3>
