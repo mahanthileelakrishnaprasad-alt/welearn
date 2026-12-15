@@ -13,7 +13,7 @@ export const STATUS = {
 export function Modal({ title, onClose, children }) {
   useBackClose(onClose);
   return (
-    <div className="fixed inset-0 z-[80] grid place-items-center fade-in bg-black/60 p-4" onMouseDown={onClose}>
+    <div className="fixed inset-0 z-50 grid place-items-center fade-in bg-black/60 p-4 backdrop-blur-sm" onMouseDown={onClose}>
       <div className="panel pop max-h-[90vh] w-full max-w-md overflow-y-auto p-5" onMouseDown={(e) => e.stopPropagation()}>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="text-lg font-semibold">{title}</h3>
@@ -66,7 +66,7 @@ export function ToastProvider({ children }) {
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      <div className="pointer-events-none fixed bottom-20 right-4 z-[90] flex flex-col gap-2 sm:bottom-4" role="status">
+      <div className="pointer-events-none fixed bottom-20 right-4 z-[60] flex flex-col gap-2 sm:bottom-4" role="status">
         {list.map((t) => (
           <div key={t.id} className="glass pop px-4 py-2.5 text-sm" style={{ borderColor: t.kind === "err" ? "#F87171" : "#34D399", boxShadow: `0 0 18px -8px ${t.kind === "err" ? "#F87171" : "#34D399"}` }}>
             {t.msg}
