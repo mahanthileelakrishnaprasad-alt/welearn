@@ -22,6 +22,7 @@ import {
   Eraser,
   FileText,
   GitBranch,
+  GitCommitHorizontal,
   HelpCircle,
   Layers,
   ListTree,
@@ -42,6 +43,7 @@ import {
   Upload,
   Workflow,
   X,
+  Zap,
 } from "lucide-react";
 import { api } from "./api";
 import { Modal, useToast } from "./ui.jsx";
@@ -127,9 +129,9 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     return typeof window !== "undefined" && window.innerWidth < 768 ? "outline" : "map";
   });
 
-  // Style preferences persisted per technology (animated off by default for smoothness)
+  // Style preferences persisted per technology (animated cables ON by default)
   const [stylePref, setStylePref] = useState(() =>
-    readJSON(`wl_style_${techId}`, { defaultEdgeType: "bezier", defaultAnimated: false })
+    readJSON(`wl_style_${techId}`, { defaultEdgeType: "bezier", defaultAnimated: true })
   );
 
   // Collapsed branches persisted per technology on device
@@ -144,7 +146,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   const [notesNodeId, setNotesNodeId] = useState(null);
   const [quickPopup, setQuickPopup] = useState(null);
   const [spawnMenu, setSpawnMenu] = useState(null);
-  const [createModal, setCreateModal] = useState(null);
+  const [createModal, setCreateModal] = useState(null); // { parentIds, style, coords, handles, insertOnEdge }
   const [edgeInspector, setEdgeInspector] = useState(null);
   const [edgeLabelDraft, setEdgeLabelDraft] = useState("");
   const [showStylePanel, setShowStylePanel] = useState(false);
@@ -161,6 +163,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   });
   const [autoRenameId, setAutoRenameId] = useState(null);
   const [highlightId, setHighlightId] = useState(null);
+  const [justCompletedId, setJustCompletedId] = useState(null);
   const [tip, setTip] = useState(null);
 
   // Session-only Undo / Redo stacks
@@ -175,7 +178,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   const pendingSaveRef = useRef(Promise.resolve());
   const savedTimerRef = useRef(null);
 
-  // Track every position/style save in a serialized queue so load() can NEVER race with stale coordinates
+  // Serialized save queue so load() can never overwrite fresh positions
   const trackSave = useCallback((fn) => {
     setSyncState("saving");
     if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
@@ -216,9 +219,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       return next;
     });
     if (patch.defaultEdgeType !== undefined) {
-      const overridden = rawEdges.filter((e) => e.data?.edgeType && e.data.edgeType !== "default");
+      // Preserve explicit timeline ("spine") edges when changing global Curved/Step/Straight default
+      const overridden = rawEdges.filter(
+        (e) => e.data?.edgeType && e.data.edgeType !== "default" && e.data.edgeType !== "spine"
+      );
       if (overridden.length) {
-        setRawEdges((prev) => prev.map((e) => ({ ...e, data: { ...e.data, edgeType: "default" } })));
+        const ids = new Set(overridden.map((e) => String(e.id)));
+        setRawEdges((prev) =>
+          prev.map((e) => (ids.has(String(e.id)) ? { ...e, data: { ...e.data, edgeType: "default" } } : e))
+        );
         trackSave(() =>
           api.post(`${base}/topics/positions/`, {
             edges: overridden.map((e) => ({ id: e.id, edge_type: "default" })),
@@ -238,7 +247,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   };
 
   const load = useCallback(async () => {
-    // Wait for any in-flight position/style save before fetching so dragged positions are NEVER overwritten
     try {
       await pendingSaveRef.current;
     } catch {
@@ -405,6 +413,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       setRawNodes((prev) =>
         prev.map((n) => (String(n.id) === String(id) ? { ...n, data: { ...n.data, status: nextStatus } } : n))
       );
+      if (nextStatus === "ALREADY_LEARNED") {
+        setJustCompletedId(String(id));
+        setTimeout(() => setJustCompletedId((cur) => (cur === String(id) ? null : cur)), 700);
+        toast(`Completed "${target.data.label}" (+50 XP)`);
+      }
       try {
         await trackSave(() => api.patch(`${base}/topics/${id}/`, { status: nextStatus }));
         onChange?.();
@@ -416,35 +429,49 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [rawNodes, base, trackSave, load, onChange, toast]
   );
 
-  // Change / flip / remove a single node's style (default | spine | spine-left | hub) WITHOUT shifting other nodes
+  // Change / flip / remove a single node's style AND sync its incoming edges cleanly
   const handleChangeNodeStyle = useCallback(
     async (id, nextStyle) => {
       const sid = String(id);
       const target = rawNodes.find((n) => String(n.id) === sid);
-      if (!target || target.data.nodeStyle === nextStyle) return;
+      if (!target) return;
 
       pushUndoEntry({ kind: "positions", nodes: capturePositions(rawNodes) });
 
-      // Update node style locally
       setRawNodes((prev) =>
-        prev.map((n) =>
-          String(n.id) === sid ? { ...n, data: { ...n.data, nodeStyle: nextStyle } } : n
-        )
+        prev.map((n) => (String(n.id) === sid ? { ...n, data: { ...n.data, nodeStyle: nextStyle } } : n))
       );
 
-      // If flipping between spine (right) and spine-left (left), align incoming parent edge targetHandle cleanly
       const edgeUpdates = [];
       if (nextStyle === "spine" || nextStyle === "spine-left") {
         const desiredTargetHandle = nextStyle === "spine-left" ? "right" : "left";
         for (const e of rawEdges) {
           if (String(e.target) === sid) {
-            edgeUpdates.push({ id: e.id, target_handle: desiredTargetHandle });
+            edgeUpdates.push({ id: e.id, target_handle: desiredTargetHandle, edge_type: "spine" });
           }
         }
         if (edgeUpdates.length) {
           const eIds = new Set(edgeUpdates.map((u) => String(u.id)));
           setRawEdges((prev) =>
-            prev.map((e) => (eIds.has(String(e.id)) ? { ...e, targetHandle: desiredTargetHandle } : e))
+            prev.map((e) =>
+              eIds.has(String(e.id))
+                ? { ...e, targetHandle: desiredTargetHandle, data: { ...e.data, edgeType: "spine" } }
+                : e
+            )
+          );
+        }
+      } else {
+        for (const e of rawEdges) {
+          if (String(e.target) === sid && e.data?.edgeType === "spine") {
+            edgeUpdates.push({ id: e.id, edge_type: "default" });
+          }
+        }
+        if (edgeUpdates.length) {
+          const eIds = new Set(edgeUpdates.map((u) => String(u.id)));
+          setRawEdges((prev) =>
+            prev.map((e) =>
+              eIds.has(String(e.id)) ? { ...e, data: { ...e.data, edgeType: "default" } } : e
+            )
           );
         }
       }
@@ -457,7 +484,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           })
         );
         const msgMap = {
-          default: "Timeline marker removed",
+          default: "Timeline removed",
           spine: "Switched to Timeline (Right)",
           "spine-left": "Switched to Timeline (Left)",
           hub: "Switched to Radial Hub",
@@ -471,6 +498,45 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [rawNodes, rawEdges, pushUndoEntry, capturePositions, base, trackSave, load, toast]
   );
 
+  // Toggle Timeline directly on ANY edge (Add Timeline / Remove Timeline from Edge Inspector or Milestone Dot)
+  const toggleTimelineOnEdge = useCallback(
+    async (edgeId, enable) => {
+      const sid = String(edgeId);
+      const edge = rawEdges.find((e) => String(e.id) === sid);
+      if (!edge) return;
+
+      const tgtId = String(edge.target);
+      const tgtNode = rawNodes.find((n) => String(n.id) === tgtId);
+      const nextEdgeType = enable ? "spine" : "default";
+
+      setRawEdges((prev) =>
+        prev.map((e) => (String(e.id) === sid ? { ...e, data: { ...e.data, edgeType: nextEdgeType } } : e))
+      );
+
+      const nodeUpdates = [];
+      if (!enable && tgtNode && (tgtNode.data.nodeStyle === "spine" || tgtNode.data.nodeStyle === "spine-left")) {
+        nodeUpdates.push({ id: tgtId, node_style: "default" });
+        setRawNodes((prev) =>
+          prev.map((n) => (String(n.id) === tgtId ? { ...n, data: { ...n.data, nodeStyle: "default" } } : n))
+        );
+      }
+
+      try {
+        await trackSave(() =>
+          api.post(`${base}/topics/positions/`, {
+            nodes: nodeUpdates,
+            edges: [{ id: sid, edge_type: nextEdgeType }],
+          })
+        );
+        toast(enable ? "Timeline added to line" : "Timeline removed from line");
+      } catch (e) {
+        toast(e.message, "err");
+        load();
+      }
+    },
+    [rawEdges, rawNodes, base, trackSave, load, toast]
+  );
+
   // Clear timeline markers on a branch or entire map WITHOUT moving any node positions
   const clearTimelineStyles = useCallback(
     async (anchorId = null) => {
@@ -478,31 +544,43 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         ? new Set([String(anchorId), ...getDescendants(anchorId, rawEdges)])
         : new Set(rawNodes.map((n) => String(n.id)));
 
-      const affected = rawNodes.filter(
+      const affectedNodes = rawNodes.filter(
         (n) => scopeIds.has(String(n.id)) && (n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left")
       );
-      if (!affected.length) {
+      const affectedEdges = rawEdges.filter(
+        (e) => (scopeIds.has(String(e.source)) || scopeIds.has(String(e.target))) && e.data?.edgeType === "spine"
+      );
+
+      if (!affectedNodes.length && !affectedEdges.length) {
         toast("No timeline markers to remove");
         return;
       }
 
       pushUndoEntry({ kind: "positions", nodes: capturePositions(rawNodes) });
-      const affectedIds = new Set(affected.map((n) => String(n.id)));
-      setRawNodes((prev) =>
-        prev.map((n) =>
-          affectedIds.has(String(n.id)) ? { ...n, data: { ...n.data, nodeStyle: "default" } } : n
-        )
-      );
+      const nIds = new Set(affectedNodes.map((n) => String(n.id)));
+      const eIds = new Set(affectedEdges.map((e) => String(e.id)));
+
+      if (nIds.size) {
+        setRawNodes((prev) =>
+          prev.map((n) => (nIds.has(String(n.id)) ? { ...n, data: { ...n.data, nodeStyle: "default" } } : n))
+        );
+      }
+      if (eIds.size) {
+        setRawEdges((prev) =>
+          prev.map((e) => (eIds.has(String(e.id)) ? { ...e, data: { ...e.data, edgeType: "default" } } : e))
+        );
+      }
 
       try {
         await trackSave(() =>
           api.post(`${base}/topics/positions/`, {
-            nodes: affected.map((n) => ({ id: String(n.id), node_style: "default" })),
+            nodes: affectedNodes.map((n) => ({ id: String(n.id), node_style: "default" })),
+            edges: affectedEdges.map((e) => ({ id: String(e.id), edge_type: "default" })),
           })
         );
         setSpawnMenu(null);
         setShowStylePanel(false);
-        toast(`Removed timeline style from ${affected.length} topic${affected.length === 1 ? "" : "s"}`);
+        toast("Timeline markers cleared");
       } catch (e) {
         toast(e.message, "err");
         load();
@@ -513,6 +591,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
   const handleSaveNotes = useCallback(
     async (id, payload) => {
+      const prevNode = rawNodes.find((n) => String(n.id) === String(id));
       await trackSave(() => api.patch(`${base}/topics/${id}/`, payload));
       setRawNodes((prev) =>
         prev.map((n) =>
@@ -530,12 +609,16 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
             : n
         )
       );
+      if (prevNode && prevNode.data.status !== "ALREADY_LEARNED" && payload.status === "ALREADY_LEARNED") {
+        setJustCompletedId(String(id));
+        setTimeout(() => setJustCompletedId((cur) => (cur === String(id) ? null : cur)), 700);
+      }
       onChange?.();
     },
-    [base, trackSave, onChange]
+    [rawNodes, base, trackSave, onChange]
   );
 
-  // Optimistic zero-rearrange node deletion: NEVER reloads/rearranges remaining nodes!
+  // Optimistic zero-rearrange node deletion
   const handleDeleteNode = useCallback(
     async (id) => {
       const sid = String(id);
@@ -576,7 +659,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [techId]
   );
 
-  // Open direct Add Topic modal (supports 0, 1, or multiple parents!)
+  // Open direct Add Topic modal (supports 0, 1, multiple parents, OR inserting a step directly on an existing line)
   const openCreateModal = useCallback((opts = {}) => {
     setSpawnMenu(null);
     setQuickPopup(null);
@@ -587,10 +670,32 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       style: opts.style || "default",
       coords: opts.coords || null,
       handles: opts.handles || null,
+      insertOnEdge: opts.insertOnEdge || null,
     });
   }, []);
 
-  // Create node from NodeCreateModal + connect all selected parent nodes
+  // Open Insert Step modal for a specific edge
+  const openInsertStepOnEdge = useCallback(
+    (edgeId) => {
+      const edge = rawEdges.find((e) => String(e.id) === String(edgeId));
+      if (!edge) return;
+      const src = rawNodes.find((n) => String(n.id) === String(edge.source));
+      const tgt = rawNodes.find((n) => String(n.id) === String(edge.target));
+      const midCoords =
+        src && tgt
+          ? { x: Math.round((src.position.x + tgt.position.x) / 2), y: Math.round((src.position.y + tgt.position.y) / 2) }
+          : null;
+      openCreateModal({
+        parentIds: [String(edge.source)],
+        style: tgt?.data?.nodeStyle === "spine-left" ? "spine-left" : "spine",
+        coords: midCoords,
+        insertOnEdge: edge,
+      });
+    },
+    [rawEdges, rawNodes, openCreateModal]
+  );
+
+  // Create node from NodeCreateModal (including splitting an edge if insertOnEdge is active!)
   const handleCreateFromModal = useCallback(
     async ({ title: newTitle, status, node_style, short_definition, detailed_notes, parentIds }) => {
       const ctx = createModal || {};
@@ -618,10 +723,10 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         const p = parents[0];
         const existingKids = rawEdges.filter((e) => String(e.source) === String(p.id));
         if (node_style === "spine") {
-          x = Math.round(p.position.x + 180);
+          x = Math.round(p.position.x + 175);
           y = Math.round(p.position.y + 145 + existingKids.length * 135);
         } else if (node_style === "spine-left") {
-          x = Math.round(p.position.x - 180);
+          x = Math.round(p.position.x - 175);
           y = Math.round(p.position.y + 145 + existingKids.length * 135);
         } else {
           x = Math.round(p.position.x + (existingKids.length - 0.5) * 235);
@@ -651,19 +756,35 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
       const createdNodeStub = { position: { x, y } };
       const newEdges = [];
+      const isSpineStyle = node_style === "spine" || node_style === "spine-left";
+
+      // If inserting along an existing edge A -> B, delete A -> B and link A -> New -> B
+      let removedEdgeId = null;
+      if (ctx.insertOnEdge) {
+        removedEdgeId = String(ctx.insertOnEdge.id);
+        try {
+          await api.del(`${base}/connections/${removedEdgeId}/`);
+        } catch {
+          removedEdgeId = null;
+        }
+      }
+
       for (let i = 0; i < parents.length; i++) {
         const p = parents[i];
         let sh = "bottom";
         let th = "top";
+        let etype = isSpineStyle ? "spine" : "default";
         if (i === 0 && ctx.handles) {
           sh = ctx.handles.sourceHandle || "bottom";
           th = ctx.handles.targetHandle || "top";
-        } else if (node_style === "spine" && parents.length === 1) {
+        } else if (node_style === "spine" && parents.length === 1 && !ctx.insertOnEdge) {
           sh = "bottom";
           th = "left";
-        } else if (node_style === "spine-left" && parents.length === 1) {
+          etype = "spine";
+        } else if (node_style === "spine-left" && parents.length === 1 && !ctx.insertOnEdge) {
           sh = "bottom";
           th = "right";
+          etype = "spine";
         } else {
           const inf = inferHandles(p, createdNodeStub);
           sh = inf.sourceHandle;
@@ -674,7 +795,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           target_topic: created.id,
           source_handle: sh,
           target_handle: th,
-          edge_type: "default",
+          edge_type: etype,
         });
         newEdges.push({
           id: String(edgeRes.id),
@@ -683,7 +804,31 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           sourceHandle: sh,
           targetHandle: th,
           type: "hybrid",
-          data: { edgeType: "default", label: "", animated: null },
+          data: { edgeType: etype, label: "", animated: null },
+        });
+      }
+
+      // Complete the second half New -> B when inserting on a line
+      if (ctx.insertOnEdge) {
+        const oldTargetId = String(ctx.insertOnEdge.target);
+        const oldTargetNode = rawNodes.find((n) => String(n.id) === oldTargetId);
+        const inf2 = inferHandles(createdNodeStub, oldTargetNode);
+        const etype2 = isSpineStyle || ctx.insertOnEdge.data?.edgeType === "spine" ? "spine" : "default";
+        const edgeRes2 = await api.post(`${base}/connections/`, {
+          source_topic: created.id,
+          target_topic: +oldTargetId,
+          source_handle: inf2.sourceHandle,
+          target_handle: inf2.targetHandle,
+          edge_type: etype2,
+        });
+        newEdges.push({
+          id: String(edgeRes2.id),
+          source: String(created.id),
+          target: oldTargetId,
+          sourceHandle: inf2.sourceHandle,
+          targetHandle: inf2.targetHandle,
+          type: "hybrid",
+          data: { edgeType: etype2, label: ctx.insertOnEdge.data?.label || "", animated: null },
         });
       }
 
@@ -702,14 +847,19 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       };
 
       setRawNodes((prev) => [...prev, newNodeObj]);
-      if (newEdges.length) setRawEdges((prev) => [...prev, ...newEdges]);
+      setRawEdges((prev) => [
+        ...prev.filter((e) => (removedEdgeId ? String(e.id) !== removedEdgeId : true)),
+        ...newEdges,
+      ]);
       setCreateModal(null);
       onChange?.();
       setSelectedNodeId(String(created.id));
       toast(
-        parents.length > 1
-          ? `Created "${newTitle}" linked to ${parents.length} parents`
-          : `Created "${newTitle}"`
+        ctx.insertOnEdge
+          ? `Inserted "${newTitle}" onto line`
+          : parents.length > 1
+            ? `Created "${newTitle}" linked to ${parents.length} parents`
+            : `Created "${newTitle}"`
       );
       if (view === "map") {
         setTimeout(() => rf.setCenter(x + 100, y + 45, { zoom: Math.max(rf.getZoom?.() || 0.9, 0.85), duration: 350 }), 80);
@@ -804,6 +954,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
             ...e,
             sourceHandle: u.source_handle,
             targetHandle: u.target_handle,
+            data: { ...e.data, ...(u.edge_type ? { edgeType: u.edge_type } : {}) },
           };
         })
       );
@@ -972,7 +1123,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [rf, openCreateModal]
   );
 
-  // Drag Parent -> EVERY Child & Descendant moves together with exact relative position (Alt+Drag or Move Group OFF moves single node)
+  // Drag Parent -> EVERY Child & Descendant moves together with exact relative position
   const dragRaf = useRef(0);
   const onNodeDragStart = useCallback(
     (ev, draggedNode) => {
@@ -1017,7 +1168,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [setNodes]
   );
 
-  // CRITICAL FIX: compute `updates` SYNCHRONOUSLY before setRawNodes so React 18 batching NEVER skips saving to SQLite!
   const onNodeDragStop = useCallback(
     async (_, draggedNode) => {
       wrapRef.current?.classList.remove("is-moving");
@@ -1038,7 +1188,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         for (const d of ctx.descendants) movedIds.add(d);
       }
 
-      // Compute final positions synchronously (never inside setState updater!)
       const finalPosMap = new Map();
       const updates = [];
       for (const nid of movedIds) {
@@ -1057,7 +1206,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
       if (!updates.length) return;
 
-      // Sync both RF nodes (eliminates any cancelled-RAF offset) and rawNodes state
       setNodes((prev) =>
         prev.map((n) => {
           const pos = finalPosMap.get(String(n.id));
@@ -1071,7 +1219,6 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         })
       );
 
-      // Persist immediately to Django SQLite via serialized save queue
       try {
         if (updates.length === 1) {
           await trackSave(() =>
@@ -1090,7 +1237,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [base, pushUndoEntry, setNodes, trackSave, toast]
   );
 
-  // Derived tree, parent counts (multi-parent aware), and collapsed hidden set
+  // Derived tree, parent counts, and collapsed hidden set
   const { childrenMap, parentMap, branchStats, nodeMap } = useMemo(
     () => buildTreeFromGraph(rawNodes, rawEdges),
     [rawNodes, rawEdges]
@@ -1118,8 +1265,10 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
   }, [collapsedMap, rawEdges]);
 
   const hasAnySpine = useMemo(
-    () => rawNodes.some((n) => n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left"),
-    [rawNodes]
+    () =>
+      rawNodes.some((n) => n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left") ||
+      rawEdges.some((e) => e.data?.edgeType === "spine"),
+    [rawNodes, rawEdges]
   );
 
   const openSpawnMenuForNode = useCallback(
@@ -1150,8 +1299,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       setSpawnMenu(null);
       setEdgeLabelDraft(found.data?.label || "");
       const r = wrapRef.current?.getBoundingClientRect();
-      const x = r && ev ? Math.max(12, Math.min(ev.clientX - r.left - 110, r.width - 265)) : 120;
-      const y = r && ev ? Math.max(12, Math.min(ev.clientY - r.top + 12, r.height - 220)) : 120;
+      const x = r && ev ? Math.max(12, Math.min(ev.clientX - r.left - 135, r.width - 290)) : 120;
+      const y = r && ev ? Math.max(12, Math.min(ev.clientY - r.top + 12, r.height - 275)) : 120;
       setEdgeInspector({ edgeId: String(edgeId), x, y });
       if (focusLabel) {
         setTimeout(() => {
@@ -1163,7 +1312,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     [rawEdges]
   );
 
-  // Stable handlers (latest-ref pattern): node/edge `data` stays referentially equal between syncs
+  // Stable handlers (latest-ref pattern)
   const latest = useRef({});
   latest.current = {
     handleRename,
@@ -1172,6 +1321,8 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     handleToggleCollapse,
     openSpawnMenuForNode,
     openEdgeInspector,
+    openInsertStepOnEdge,
+    toggleTimelineOnEdge,
   };
   const stable = useMemo(
     () => ({
@@ -1189,10 +1340,15 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       onOpenSpawnMenu: (...a) => latest.current.openSpawnMenuForNode(...a),
       onSelectEdge: (eid, ev) => latest.current.openEdgeInspector(eid, ev, false),
       onEditLabel: (eid, ev) => latest.current.openEdgeInspector(eid, ev, true),
+      onInsertStep: (eid) => latest.current.openInsertStepOnEdge(eid),
+      onRemoveTimelineEdge: (eid) => latest.current.toggleTimelineOnEdge(eid, false),
     }),
     []
   );
-  const lite = rawEdges.length > 30;
+
+  // Performance thresholds: rich gradients up to 80 edges, traveling energy beads up to 60 edges, dashed animation ALWAYS honors user setting
+  const lite = rawEdges.length > 80;
+  const showBeads = rawEdges.length <= 60;
 
   // Sync visible ReactFlow nodes & edges (only CHANGED nodes/edges get new objects)
   useEffect(() => {
@@ -1210,6 +1366,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           ...n.data,
           dimmed: statusFilter !== "ALL" && n.data.status !== statusFilter,
           highlighted: String(highlightId) === nid,
+          justCompleted: String(justCompletedId) === nid,
           childCount: kids.length,
           parentCount: incomingCountMap.get(nid) || 0,
           collapsed: Boolean(collapsedMap[nid]),
@@ -1238,10 +1395,9 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       const dimmed =
         statusFilter !== "ALL" && srcNode?.data?.status !== statusFilter && tgtNode?.data?.status !== statusFilter;
       const animated =
-        !lite &&
-        (e.data?.animated !== null && e.data?.animated !== undefined
+        e.data?.animated !== null && e.data?.animated !== undefined
           ? Boolean(e.data.animated)
-          : Boolean(stylePref.defaultAnimated));
+          : Boolean(stylePref.defaultAnimated);
       visEdges.push({
         ...e,
         type: "hybrid",
@@ -1254,12 +1410,17 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
           defaultEdgeType: stylePref.defaultEdgeType,
           defaultAnimated: stylePref.defaultAnimated,
           lite,
+          showBeads,
           sourceColor,
           targetColor,
           strokeColor: targetColor,
+          targetStatus: tgtNode?.data?.status || "TO_LEARN",
+          targetNodeStyle: tgtNode?.data?.nodeStyle || "default",
           dimmed,
           onSelectEdge: stable.onSelectEdge,
           onEditLabel: stable.onEditLabel,
+          onInsertStep: stable.onInsertStep,
+          onRemoveTimelineEdge: stable.onRemoveTimelineEdge,
         },
       });
     }
@@ -1297,10 +1458,10 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     });
   }, [
     rawNodes, rawEdges, hiddenIds, childrenMap, incomingCountMap, branchStats, collapsedMap, hiddenCountByParent,
-    statusFilter, selectedNodeId, highlightId, autoRenameId, stylePref, nodeMap, lite, stable, setNodes, setEdges,
+    statusFilter, selectedNodeId, highlightId, justCompletedId, autoRenameId, stylePref, nodeMap, lite, showBeads, stable, setNodes, setEdges,
   ]);
 
-  // Keyboard shortcuts (includes Delete/Backspace for selected node or edge!)
+  // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e) => {
       const tag = document.activeElement?.tagName;
@@ -1454,12 +1615,13 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     }
   };
 
-  // Counts for status filter chips
+  // Counts & mastery percentage
   const counts = useMemo(() => {
     const c = { ALL: rawNodes.length, TO_LEARN: 0, TO_MASTER: 0, ALREADY_LEARNED: 0 };
     for (const n of rawNodes) if (c[n.data.status] !== undefined) c[n.data.status]++;
     return c;
   }, [rawNodes]);
+  const masteryPct = counts.ALL ? Math.round((counts.ALREADY_LEARNED / counts.ALL) * 100) : 0;
 
   const activeNotesNode = useMemo(
     () => rawNodes.find((n) => String(n.id) === String(notesNodeId)) || null,
@@ -1486,6 +1648,23 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     () => (edgeInspector ? rawEdges.find((e) => String(e.id) === String(edgeInspector.edgeId)) : null),
     [rawEdges, edgeInspector]
   );
+  const activeEdgeIsTimeline = useMemo(() => {
+    if (!activeEdge) return false;
+    const tgt = nodeMap.get(String(activeEdge.target));
+    return (
+      activeEdge.data?.edgeType === "spine" ||
+      tgt?.data?.nodeStyle === "spine" ||
+      tgt?.data?.nodeStyle === "spine-left"
+    );
+  }, [activeEdge, nodeMap]);
+
+  const activeEdgeIsAnimated = useMemo(() => {
+    if (!activeEdge) return false;
+    return activeEdge.data?.animated !== null && activeEdge.data?.animated !== undefined
+      ? Boolean(activeEdge.data.animated)
+      : Boolean(stylePref.defaultAnimated);
+  }, [activeEdge, stylePref.defaultAnimated]);
+
   const searchResults = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     if (!q) return rawNodes.slice(0, 12);
@@ -1569,11 +1748,17 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
       </div>
 
       <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-[#151A27] px-3 py-2.5 text-xs font-semibold text-slate-200">
-        <span>Animated Energy Cables</span>
+        <span className="flex items-center gap-1.5">
+          <Zap size={13} className={stylePref.defaultAnimated ? "text-cyan-400" : "text-slate-500"} />
+          Animated Energy Cables
+        </span>
         <input
           type="checkbox"
           checked={stylePref.defaultAnimated}
-          onChange={(e) => updateStylePref({ defaultAnimated: e.target.checked })}
+          onChange={(e) => {
+            updateStylePref({ defaultAnimated: e.target.checked });
+            toast(e.target.checked ? "Energy animations ON" : "Energy animations OFF");
+          }}
           className="h-4 w-4 accent-cyan-400"
         />
       </label>
@@ -1594,9 +1779,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
   const renderSpawnContent = (nodeId) => {
     const scopeIds = new Set([String(nodeId), ...getDescendants(nodeId, rawEdges)]);
-    const branchHasSpine = rawNodes.some(
-      (n) => scopeIds.has(String(n.id)) && (n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left")
-    );
+    const branchHasSpine =
+      rawNodes.some(
+        (n) => scopeIds.has(String(n.id)) && (n.data.nodeStyle === "spine" || n.data.nodeStyle === "spine-left")
+      ) ||
+      rawEdges.some((e) => scopeIds.has(String(e.source)) && e.data?.edgeType === "spine");
 
     return (
       <div className="space-y-3">
@@ -1676,7 +1863,11 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     );
   };
 
-  const quickIsSpine = quickNode && (quickNode.data.nodeStyle === "spine" || quickNode.data.nodeStyle === "spine-left");
+  const quickIsSpine =
+    quickNode &&
+    (quickNode.data.nodeStyle === "spine" ||
+      quickNode.data.nodeStyle === "spine-left" ||
+      rawEdges.some((e) => String(e.target) === String(quickNode.id) && e.data?.edgeType === "spine"));
 
   return createPortal(
     <div
@@ -1685,22 +1876,33 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
     >
       {/* Top Studio Header */}
       <header className="relative z-40 flex flex-wrap items-center gap-2 border-b border-white/[0.08] bg-[#090C14]/98 px-3 py-2.5 sm:px-4">
-        <div className="min-w-0 flex-1 sm:flex-none sm:max-w-[200px]">
+        <div className="min-w-0 flex-1 sm:flex-none sm:max-w-[215px]">
           <div className="flex items-center gap-2">
             <p className="font-mono text-[10px] uppercase tracking-[.2em] text-cyan-400/80">Roadmap Studio</p>
-            {syncState === "saving" && (
-              <span className="font-mono text-[10px] text-cyan-300">Saving…</span>
-            )}
+            {syncState === "saving" && <span className="font-mono text-[10px] text-cyan-300">Saving…</span>}
             {syncState === "saved" && (
               <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-emerald-400">
                 <Check size={10} /> Saved
               </span>
             )}
-            {syncState === "err" && (
-              <span className="font-mono text-[10px] text-red-400">Sync error</span>
+            {syncState === "err" && <span className="font-mono text-[10px] text-red-400">Sync error</span>}
+          </div>
+          <div className="flex items-center gap-2">
+            <h2 className="truncate text-base font-extrabold sm:text-lg">{title}</h2>
+            {counts.ALL > 0 && (
+              <span className="hidden shrink-0 rounded-full border border-emerald-400/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-emerald-300 sm:inline">
+                {masteryPct}%
+              </span>
             )}
           </div>
-          <h2 className="truncate text-base font-extrabold sm:text-lg">{title}</h2>
+          {counts.ALL > 0 && (
+            <div className="mt-1 hidden h-1 w-36 overflow-hidden rounded-full bg-white/10 sm:block">
+              <div
+                className="bar-shimmer h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-all duration-500"
+                style={{ width: `${masteryPct}%` }}
+              />
+            </div>
+          )}
         </div>
 
         {/* 2-Way Segmented Toggle: Outline | Map */}
@@ -1944,8 +2146,17 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
 
                   <button
                     type="button"
+                    onClick={() => rf.fitView({ padding: 0.2, duration: 380 })}
+                    className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0F131D]/90 px-2.5 py-1.5 text-xs text-[var(--mute)] transition hover:text-white"
+                    title="Fit entire roadmap in view"
+                  >
+                    <Maximize2 size={12} /> Fit
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setShowMiniMap((v) => !v)}
-                    className="rounded-xl border border-white/10 bg-[#0F131D]/90 px-2.5 py-1.5 text-xs text-[var(--mute)] hover:text-white"
+                    className="rounded-xl border border-white/10 bg-[#0F131D]/90 px-2.5 py-1.5 text-xs text-[var(--mute)] transition hover:text-white"
                   >
                     {showMiniMap ? "Hide MiniMap" : "Show MiniMap"}
                   </button>
@@ -2050,7 +2261,7 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                 )}
               </ReactFlow>
 
-              {/* Single-Click Lightweight Quick Definition Popup (with Open Notes, Add Child, Timeline Flip/Remove, and Direct Delete) */}
+              {/* Single-Click Lightweight Quick Definition Popup */}
               {quickNode && quickPopup && (
                 <div
                   className="glass pop absolute z-30 w-68 max-w-[calc(100%-20px)] p-3.5 text-sm"
@@ -2069,18 +2280,21 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                     </button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span
-                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                    <button
+                      type="button"
+                      title="Click to cycle status"
+                      onClick={() => handleCycleStatus(quickNode.id)}
+                      className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition hover:brightness-125"
                       style={{
                         color: STATUS_HEX[quickNode.data.status] || "#A78BFA",
                         background: `${STATUS_HEX[quickNode.data.status] || "#A78BFA"}1f`,
                       }}
                     >
-                      {PILL[quickNode.data.status] || "Pending"}
-                    </span>
+                      {PILL[quickNode.data.status] || "Pending"} ↻
+                    </button>
                     {quickIsSpine && (
                       <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
-                        {quickNode.data.nodeStyle === "spine-left" ? "Timeline Left" : "Timeline Right"}
+                        {quickNode.data.nodeStyle === "spine-left" ? "Timeline Left" : "Timeline"}
                       </span>
                     )}
                   </div>
@@ -2163,20 +2377,47 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                 </div>
               )}
 
-              {/* Per-Edge Inspector Popover */}
+              {/* Per-Edge Inspector Popover — Click ANY Line to Add/Remove Timeline, Insert Step, Style, Label, Animate, or Delete */}
               {activeEdge && edgeInspector && (
                 <div
-                  className="glass pop absolute z-30 w-64 p-3 text-xs"
+                  className="glass pop absolute z-30 w-72 p-3.5 text-xs"
                   style={{ left: edgeInspector.x, top: edgeInspector.y }}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <div className="mb-2 flex items-center justify-between">
+                  <div className="mb-2.5 flex items-center justify-between">
                     <span className="flex items-center gap-1.5 font-bold text-white">
-                      <Tag size={13} className="text-cyan-400" /> Connection Style
+                      <Tag size={13} className="text-cyan-400" /> Connection &amp; Timeline
                     </span>
                     <button type="button" onClick={() => setEdgeInspector(null)} className="text-[var(--mute)] hover:text-white">✕</button>
                   </div>
 
+                  {/* Direct Timeline Actions right on ANY clicked line */}
+                  <div className="mb-2.5 grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleTimelineOnEdge(activeEdge.id, !activeEdgeIsTimeline)}
+                      className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold transition ${
+                        activeEdgeIsTimeline
+                          ? "border-red-500/35 bg-red-500/12 text-red-300 hover:bg-red-500/20"
+                          : "border-emerald-400/45 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+                      }`}
+                    >
+                      {activeEdgeIsTimeline ? (
+                        <><Eraser size={12} /> Remove Timeline</>
+                      ) : (
+                        <><GitCommitHorizontal size={13} /> Add Timeline</>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openInsertStepOnEdge(activeEdge.id)}
+                      className="flex items-center justify-center gap-1 rounded-lg border border-cyan-400/40 bg-cyan-500/12 px-2 py-2 text-[11px] font-semibold text-cyan-200 transition hover:bg-cyan-500/22"
+                    >
+                      <Plus size={12} /> Insert Step
+                    </button>
+                  </div>
+
+                  {/* Edge Label Input */}
                   <div className="mb-2.5 flex gap-1.5">
                     <input
                       ref={edgeInputRef}
@@ -2203,21 +2444,29 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                     </button>
                   </div>
 
-                  <div className="mb-2 grid grid-cols-4 gap-1">
+                  {/* 5-Way Line Shape Switcher */}
+                  <div className="mb-2.5 grid grid-cols-5 gap-1">
                     {[
                       ["default", "Auto"],
                       ["bezier", "Curve"],
                       ["smoothstep", "Step"],
                       ["straight", "Line"],
+                      ["spine", "Spine"],
                     ].map(([k, lbl]) => {
                       const on = (activeEdge.data?.edgeType || "default") === k;
                       return (
                         <button
                           key={k}
                           type="button"
-                          onClick={() => updateEdge(activeEdge.id, { edge_type: k })}
-                          className={`rounded-lg border py-1 text-[11px] font-semibold ${
-                            on ? "border-cyan-400 bg-cyan-500/20 text-cyan-300" : "border-white/10 bg-[#151A27] text-slate-300"
+                          onClick={() => {
+                            if (k === "spine") toggleTimelineOnEdge(activeEdge.id, true);
+                            else {
+                              if (activeEdgeIsTimeline) toggleTimelineOnEdge(activeEdge.id, false);
+                              updateEdge(activeEdge.id, { edge_type: k });
+                            }
+                          }}
+                          className={`rounded-lg border py-1 text-[10px] font-semibold transition ${
+                            on ? "border-cyan-400 bg-cyan-500/20 text-cyan-300" : "border-white/10 bg-[#151A27] text-slate-300 hover:border-white/25"
                           }`}
                         >
                           {lbl}
@@ -2226,24 +2475,27 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
                     })}
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-1">
+                  {/* Animation Toggle + Delete Connection */}
+                  <div className="flex items-center justify-between gap-2 border-t border-white/[0.07] pt-2">
                     <button
                       type="button"
                       onClick={() => {
-                        const cur = activeEdge.data?.animated;
-                        const next = cur === null || cur === undefined ? !stylePref.defaultAnimated : !cur;
+                        const next = !activeEdgeIsAnimated;
                         updateEdge(activeEdge.id, { animated: next });
+                        toast(next ? "Cable animation ON" : "Cable animation OFF");
                       }}
-                      className="btn !min-h-0 !px-2 !py-1 text-[11px] text-slate-200"
+                      className={`btn !min-h-0 flex items-center gap-1 !px-2.5 !py-1 text-[11px] font-semibold ${
+                        activeEdgeIsAnimated ? "!border-cyan-400/50 !bg-cyan-500/15 text-cyan-300" : "text-slate-300"
+                      }`}
                     >
-                      Toggle Energy
+                      <Zap size={12} /> Energy: {activeEdgeIsAnimated ? "ON" : "OFF"}
                     </button>
                     <button
                       type="button"
                       onClick={() => deleteEdge(activeEdge.id)}
-                      className="btn !min-h-0 flex items-center gap-1 border-red-500/25 !px-2 !py-1 text-[11px] text-red-400 hover:bg-red-500/10"
+                      className="btn !min-h-0 flex items-center gap-1 border-red-500/25 !px-2.5 !py-1 text-[11px] text-red-400 hover:bg-red-500/10"
                     >
-                      <Trash2 size={12} /> Remove
+                      <Trash2 size={12} /> Delete Line
                     </button>
                   </div>
                 </div>
@@ -2346,12 +2598,13 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         />
       )}
 
-      {/* Direct Add Node / Child Modal (Multi-Parent & Left/Right Timeline Support) */}
+      {/* Direct Add Node / Child / Insert Step Modal */}
       {createModal && (
         <NodeCreateModal
           nodes={rawNodes}
           initialParentIds={createModal.parentIds}
           initialStyle={createModal.style}
+          modalTitle={createModal.insertOnEdge ? "Insert Timeline Step on Line" : ""}
           onSubmit={handleCreateFromModal}
           onClose={() => setCreateModal(null)}
         />
@@ -2459,19 +2712,19 @@ function RoadmapInner({ techId, title, onClose, onChange }) {
         <Modal title="Shortcuts & Studio Canvas Guide" onClose={() => setShowHelp(false)}>
           <div className="space-y-2 text-xs">
             {[
+              ["Click any line", "Add/Remove Timeline, Insert Step, Label, Style, Animate"],
+              ["Hover timeline dot", "Quick + Insert Step or × Remove Timeline"],
               ["Drag parent node", "Moves parent + all child nodes & auto-saves"],
               ["Alt + Drag node", "Move only that single node independently"],
               ["2-Finger Swipe", "Scroll / pan freely across the map"],
               ["2-Finger Pinch", "Zoom smoothly in and out"],
-              ["Click timeline dot", "Flip side (Left ↔ Right) or hover × to remove"],
               ["Delete / Backspace", "Delete selected topic or connection"],
               ["Tab (node selected)", "Open Add Child dialog linked to node"],
               ["Enter (node selected)", "Open Add Sibling dialog"],
               ["Double-click title", "Inline rename directly on canvas"],
-              ["Single-click node", "Quick popup: Notes, Add Child, Flip/Remove, Delete"],
+              ["Single-click node", "Quick popup: Status, Notes, Add Child, Delete"],
               ["Click status dot", "Cycle Pending → In Progress → Completed"],
               ["Drag dot to empty space", "Drag-to-spawn a new connected topic"],
-              ["Click or dbl-click edge", "Change cable style, animation, or label"],
               ["Ctrl/Cmd + K", "Quick search & zoom to any topic"],
               ["Ctrl/Cmd + Z / Y", "Undo & Redo layout / drag / link changes"],
             ].map(([k, desc]) => (

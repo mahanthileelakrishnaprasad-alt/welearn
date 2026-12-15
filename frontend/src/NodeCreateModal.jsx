@@ -13,6 +13,7 @@ export default function NodeCreateModal({
   nodes,
   initialParentIds = [],
   initialStyle = "default",
+  modalTitle = "",
   onSubmit,
   onClose,
 }) {
@@ -58,7 +59,7 @@ export default function NodeCreateModal({
   };
 
   return (
-    <Modal title={parentIds.length ? "Add Connected Topic" : "Add New Topic"} onClose={onClose}>
+    <Modal title={modalTitle || (parentIds.length ? "Add Connected Topic" : "Add New Topic")} onClose={onClose}>
       <form onSubmit={handleSave} className="space-y-3.5">
         <label className="block">
           <span className="mb-1 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">

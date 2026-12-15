@@ -120,7 +120,7 @@ function Auth() {
         {/* Left Studio Showcase */}
         <div className="rise hidden space-y-6 lg:col-span-7 lg:block">
           <div className="inline-flex items-center gap-2.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-xs font-medium text-cyan-200">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_#34D399]" />
+            <span className="beacon-dot h-2 w-2 rounded-full bg-emerald-400 text-emerald-400 shadow-[0_0_8px_#34D399]" />
             <span>WeLearn Studio · Hybrid Learning Workspace</span>
           </div>
 
@@ -135,7 +135,7 @@ function Auth() {
           </div>
 
           {/* Decorative Live-Style Mini Node Graph Preview */}
-          <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F1A]/85 p-5 shadow-2xl">
+          <div className="float-slow relative overflow-hidden rounded-2xl border border-white/10 bg-[#0B0F1A]/90 p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between text-[11px] font-mono text-slate-400">
               <span className="flex items-center gap-1.5 text-cyan-300">
                 <Sparkles size={12} /> PYTHON HYBRID MAP
@@ -157,14 +157,21 @@ function Auth() {
                   <stop offset="1" stopColor="#38BDF8" />
                 </linearGradient>
               </defs>
-              {/* Glow cables */}
-              <path d="M116 68 C 165 68, 165 28, 214 28" stroke="url(#authG1)" strokeWidth="6" opacity="0.18" strokeLinecap="round" />
-              <path d="M116 68 C 165 68, 165 28, 214 28" stroke="url(#authG1)" strokeWidth="2.2" strokeDasharray="6 5" strokeLinecap="round" />
-              <path d="M116 68 C 165 68, 165 108, 214 108" stroke="url(#authG2)" strokeWidth="6" opacity="0.18" strokeLinecap="round" />
-              <path d="M116 68 C 165 68, 165 108, 214 108" stroke="url(#authG2)" strokeWidth="2.2" strokeDasharray="6 5" strokeLinecap="round" />
-              <path d="M322 28 C 348 28, 348 68, 368 68" stroke="url(#authG3)" strokeWidth="5" opacity="0.18" strokeLinecap="round" />
-              <path d="M322 28 C 348 28, 348 68, 368 68" stroke="url(#authG3)" strokeWidth="2" strokeLinecap="round" />
-              <path d="M322 108 C 348 108, 348 68, 368 68" stroke="url(#authG2)" strokeWidth="2" strokeDasharray="5 4" strokeLinecap="round" />
+              {/* Animated Luminous Cables */}
+              <path d="M116 68 C 165 68, 165 28, 214 28" stroke="url(#authG1)" strokeWidth="6" opacity="0.2" strokeLinecap="round" />
+              <path className="edge-flow-anim" d="M116 68 C 165 68, 165 28, 214 28" stroke="url(#authG1)" strokeWidth="2.3" strokeLinecap="round" />
+              <circle r="3.2" fill="#34D399" opacity="0.92"><animateMotion dur="2.2s" repeatCount="indefinite" path="M116 68 C 165 68, 165 28, 214 28" /></circle>
+              <circle r="1.3" fill="#FFFFFF"><animateMotion dur="2.2s" repeatCount="indefinite" path="M116 68 C 165 68, 165 28, 214 28" /></circle>
+
+              <path d="M116 68 C 165 68, 165 108, 214 108" stroke="url(#authG2)" strokeWidth="6" opacity="0.2" strokeLinecap="round" />
+              <path className="edge-flow-anim" d="M116 68 C 165 68, 165 108, 214 108" stroke="url(#authG2)" strokeWidth="2.3" strokeLinecap="round" />
+              <circle r="3.2" fill="#A78BFA" opacity="0.92"><animateMotion dur="2.6s" repeatCount="indefinite" path="M116 68 C 165 68, 165 108, 214 108" /></circle>
+
+              <path d="M322 28 C 348 28, 348 68, 368 68" stroke="url(#authG3)" strokeWidth="5" opacity="0.2" strokeLinecap="round" />
+              <path className="edge-flow-anim" d="M322 28 C 348 28, 348 68, 368 68" stroke="url(#authG3)" strokeWidth="2.1" strokeLinecap="round" />
+              <circle r="2.8" fill="#38BDF8" opacity="0.95"><animateMotion dur="1.9s" repeatCount="indefinite" path="M322 28 C 348 28, 348 68, 368 68" /></circle>
+
+              <path className="edge-flow-anim" d="M322 108 C 348 108, 348 68, 368 68" stroke="url(#authG2)" strokeWidth="2.1" strokeLinecap="round" />
 
               {/* Nodes */}
               <rect x="8" y="46" width="108" height="44" rx="11" fill="#121826" stroke="#38BDF8" strokeWidth="1.5" />
@@ -387,7 +394,7 @@ function Welcome() {
       {/* Center Hero */}
       <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 pb-12 pt-4 text-center">
         <div className="rise mb-4 inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-widest text-cyan-300 backdrop-blur">
-          <Sparkles size={12} /> Personal Learning Studio · v2.1
+          <Sparkles size={12} /> Personal Learning Studio · v2.3
         </div>
 
         <h1 className="rise text-4xl font-extrabold tracking-tight text-white sm:text-6xl" style={{ animationDelay: "50ms" }}>
@@ -410,7 +417,7 @@ function Welcome() {
             </div>
             <div className="h-2 overflow-hidden rounded-full border border-white/10 bg-[#0D121F]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-all duration-700"
+                className="bar-shimmer h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-all duration-700"
                 style={{ width: `${overallPct}%` }}
               />
             </div>
@@ -466,10 +473,10 @@ function Welcome() {
         <div className="rise mt-8 flex flex-wrap items-center justify-center gap-3" style={{ animationDelay: "420ms" }}>
           <Link
             to="/dashboard"
-            className="btn btn-primary inline-flex items-center gap-2.5 !rounded-xl !px-8 !py-3.5 text-base"
+            className="group btn btn-primary inline-flex items-center gap-2.5 !rounded-xl !px-8 !py-3.5 text-base"
           >
             <span>Enter Studio Dashboard</span>
-            <ArrowRight size={18} />
+            <ArrowRight size={18} className="transition-transform duration-200 group-hover:translate-x-1" />
           </Link>
         </div>
       </main>
@@ -509,7 +516,7 @@ function BackupBar() {
       >
         <span
           className={`h-1.5 w-1.5 rounded-full ${
-            s.last_backup ? "bg-emerald-400 shadow-[0_0_6px_#34D399]" : s.configured ? "bg-amber-400" : "bg-slate-500"
+            s.last_backup ? "beacon-dot bg-emerald-400 text-emerald-400 shadow-[0_0_6px_#34D399]" : s.configured ? "bg-amber-400" : "bg-slate-500"
           }`}
         />
         <span className="max-w-[200px] truncate">
@@ -584,6 +591,11 @@ function TechForm({ initial, onDone }) {
 
 /* ==================== PROGRESS RING ==================== */
 function Ring({ pct, color }) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const id = requestAnimationFrame(() => setShown(pct));
+    return () => cancelAnimationFrame(id);
+  }, [pct]);
   const r = 40;
   const c = 2 * Math.PI * r;
   return (
@@ -599,7 +611,7 @@ function Ring({ pct, color }) {
           strokeWidth="7"
           strokeLinecap="round"
           strokeDasharray={c}
-          strokeDashoffset={c * (1 - pct / 100)}
+          strokeDashoffset={c * (1 - shown / 100)}
           style={{ transition: "stroke-dashoffset .7s cubic-bezier(.2,.8,.2,1)", filter: pct > 0 ? `drop-shadow(0 0 8px ${color}bb)` : "none" }}
         />
       </svg>
@@ -791,7 +803,7 @@ function Panels({ techs }) {
         </div>
         <div className="mt-3.5 h-2 overflow-hidden rounded-full bg-white/10">
           <div
-            className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-all duration-700"
+            className="bar-shimmer h-full rounded-full bg-gradient-to-r from-cyan-400 via-sky-400 to-emerald-400 transition-all duration-700"
             style={{ width: `${(inLevel / 200) * 100}%` }}
           />
         </div>
@@ -869,7 +881,7 @@ function Dashboard() {
 
         {/* 4-Column Executive KPI Strip */}
         <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          <div className="card p-4">
+          <div className="card kpi-card rise p-4" style={{ animationDelay: "40ms" }}>
             <div className="flex items-center justify-between text-xs text-[var(--mute)]">
               <span>Overall Mastery</span>
               <TrendingUp size={14} className="text-cyan-400" />
@@ -879,11 +891,11 @@ function Dashboard() {
               <span className="font-mono text-[11px] text-slate-400">{kpi.total} topics</span>
             </div>
             <div className="mt-2.5 h-1.5 overflow-hidden rounded-full bg-white/10">
-              <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400" style={{ width: `${kpi.pct}%` }} />
+              <div className="bar-shimmer h-full rounded-full bg-gradient-to-r from-cyan-400 to-emerald-400 transition-all duration-700" style={{ width: `${kpi.pct}%` }} />
             </div>
           </div>
 
-          <div className="card p-4">
+          <div className="card kpi-card rise p-4" style={{ animationDelay: "95ms" }}>
             <div className="flex items-center justify-between text-xs text-[var(--mute)]">
               <span>Completed</span>
               <CheckCircle2 size={14} className="text-emerald-400" />
@@ -895,7 +907,7 @@ function Dashboard() {
             <p className="mt-2 font-mono text-[10px] text-slate-500">Across {techs.length} active tracks</p>
           </div>
 
-          <div className="card p-4">
+          <div className="card kpi-card rise p-4" style={{ animationDelay: "150ms" }}>
             <div className="flex items-center justify-between text-xs text-[var(--mute)]">
               <span>In Mastery</span>
               <Flame size={14} className="text-sky-400" />
@@ -907,7 +919,7 @@ function Dashboard() {
             <p className="mt-2 font-mono text-[10px] text-slate-500">{kpi.learn} queued to learn</p>
           </div>
 
-          <div className="card p-4">
+          <div className="card kpi-card rise p-4" style={{ animationDelay: "205ms" }}>
             <div className="flex items-center justify-between text-xs text-[var(--mute)]">
               <span>Studio Rank</span>
               <Award size={14} style={{ color: kpi.rank.color }} />

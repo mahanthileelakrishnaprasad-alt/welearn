@@ -7,7 +7,7 @@ import {
   getSmoothStepPath,
   getStraightPath,
 } from "reactflow";
-import { ArrowLeftRight, Check, ChevronDown, FileText, Link2, Minus, Plus, X } from "lucide-react";
+import { Check, ChevronDown, FileText, Link2, Minus, Plus, X } from "lucide-react";
 
 const STATUS_META = {
   TO_LEARN: { label: "To Learn", pill: "Pending", color: "#A78BFA" },
@@ -16,6 +16,45 @@ const STATUS_META = {
 };
 
 const PCT = { TO_LEARN: 0, TO_MASTER: 55, ALREADY_LEARNED: 100 };
+
+function buildSpineGeometry(sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition) {
+  const isVerticalStart = sourcePosition === Position.Bottom || sourcePosition === Position.Top;
+
+  if (isVerticalStart) {
+    // Classic vertical timeline trunk dropping straight down from parent handle, passing dead-center through milestone dot, then branching right or left
+    if (targetPosition === Position.Left && sourceX < targetX - 22) {
+      const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${targetY} L ${targetX} ${targetY}`;
+      return { edgePath, dotX: sourceX, dotY: targetY, labelX: (sourceX + targetX) / 2, labelY: targetY - 14 };
+    }
+    if (targetPosition === Position.Right && sourceX > targetX + 22) {
+      const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${targetY} L ${targetX} ${targetY}`;
+      return { edgePath, dotX: sourceX, dotY: targetY, labelX: (sourceX + targetX) / 2, labelY: targetY - 14 };
+    }
+    // Nearly vertical stack (e.g. bottom -> top directly below)
+    if (Math.abs(targetX - sourceX) <= 28) {
+      const mx = (sourceX + targetX) / 2;
+      const my = (sourceY + targetY) / 2;
+      const edgePath = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
+      return { edgePath, dotX: mx, dotY: my, labelX: mx + 34, labelY: my };
+    }
+    // Vertical start to top/bottom handle with horizontal offset
+    const midY = sourceY + (targetY - sourceY) * 0.5;
+    const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${midY} L ${targetX} ${midY} L ${targetX} ${targetY}`;
+    const mx = (sourceX + targetX) / 2;
+    return { edgePath, dotX: mx, dotY: midY, labelX: mx, labelY: midY - 22 };
+  }
+
+  // Horizontal start (Right / Left handle): straight horizontal or stepped vertical spine
+  if (Math.abs(targetY - sourceY) <= 24) {
+    const mx = (sourceX + targetX) / 2;
+    const my = (sourceY + targetY) / 2;
+    const edgePath = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
+    return { edgePath, dotX: mx, dotY: my, labelX: mx, labelY: my - 22 };
+  }
+  const midX = sourceX + (targetX - sourceX) * 0.45;
+  const edgePath = `M ${sourceX} ${sourceY} L ${midX} ${sourceY} L ${midX} ${targetY} L ${targetX} ${targetY}`;
+  return { edgePath, dotX: midX, dotY: targetY, labelX: (midX + targetX) / 2, labelY: targetY - 14 };
+}
 
 function TopicNodeImpl({ id, data, selected }) {
   const meta = STATUS_META[data.status] || STATUS_META.TO_LEARN;
@@ -50,9 +89,8 @@ function TopicNodeImpl({ id, data, selected }) {
     data.onClearAutoRename?.();
   };
 
-  const isSpineRight = data.nodeStyle === "spine";
   const isSpineLeft = data.nodeStyle === "spine-left";
-  const isSpine = isSpineRight || isSpineLeft;
+  const isSpine = data.nodeStyle === "spine" || isSpineLeft;
   const isHub = data.nodeStyle === "hub";
   const hasNotes = Boolean(data.notes && data.notes.trim());
   const childCount = data.childCount || 0;
@@ -61,76 +99,39 @@ function TopicNodeImpl({ id, data, selected }) {
   const isCollapsed = Boolean(data.collapsed);
   const stats = data.branchStats;
 
+  // Orphan timeline node fallback: only draw node-attached dot if the node has NO incoming edge drawing the trunk dot
+  const showFallbackSpineDot = isSpine && parentCount === 0;
+
   return (
     <div
-      className={`group relative transition-opacity duration-200 ${data.dimmed ? "opacity-25" : "opacity-100"}`}
+      className={`group relative transition-opacity duration-200 ${data.dimmed ? "opacity-25" : "opacity-100"} ${
+        data.highlighted ? "node-ping" : ""
+      } ${data.justCompleted ? "complete-pop" : ""}`}
       style={{ "--g": c }}
     >
-      {/* Interactive Timeline Milestone Badge — Left side (for right-side card) OR Right side (for left-side card) */}
-      {isSpine && (
+      {showFallbackSpineDot && (
         <div
-          className={`nodrag absolute top-1/2 z-10 flex -translate-y-1/2 items-center ${
-            isSpineLeft ? "-right-[44px] flex-row-reverse" : "-left-[44px] flex-row"
-          } w-[44px]`}
+          className={`nodrag absolute top-1/2 z-10 flex w-[40px] -translate-y-1/2 items-center ${
+            isSpineLeft ? "-right-[40px] flex-row-reverse" : "-left-[40px] flex-row"
+          }`}
         >
-          {/* Clickable Milestone Dot (hover reveals flip / remove micro-controls) */}
-          <div className="group/spine relative flex items-center justify-center">
-            <button
-              type="button"
-              title="Click to flip timeline side (Left ↔ Right)"
-              aria-label="Flip timeline side"
-              onClick={(e) => {
-                e.stopPropagation();
-                data.onChangeStyle?.(id, isSpineLeft ? "spine" : "spine-left");
-              }}
-              className="grid h-6 w-6 place-items-center rounded-full border-2 bg-[#07090F] transition hover:scale-110"
-              style={{ borderColor: c, boxShadow: `0 0 12px ${c}99` }}
-            >
-              {data.status === "ALREADY_LEARNED" ? (
-                <Check size={12} style={{ color: c }} />
-              ) : (
-                <span className="h-2 w-2 rounded-full" style={{ background: c }} />
-              )}
-            </button>
-
-            {/* Quick Hover Actions on Milestone Dot: Flip Side & Remove Timeline */}
-            <div className="pointer-events-auto absolute -top-7 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/15 bg-[#0F131D] p-0.5 opacity-0 shadow-lg transition group-hover/spine:opacity-100 group-hover:opacity-100">
-              <button
-                type="button"
-                title="Flip Left ↔ Right"
-                aria-label="Flip timeline side"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  data.onChangeStyle?.(id, isSpineLeft ? "spine" : "spine-left");
-                }}
-                className="grid h-4 w-4 place-items-center rounded-full text-cyan-300 hover:bg-cyan-500/20"
-              >
-                <ArrowLeftRight size={10} />
-              </button>
-              <button
-                type="button"
-                title="Remove timeline marker"
-                aria-label="Remove timeline marker"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  data.onChangeStyle?.(id, "default");
-                }}
-                className="grid h-4 w-4 place-items-center rounded-full text-red-400 hover:bg-red-500/20"
-              >
-                <X size={10} />
-              </button>
-            </div>
-          </div>
-
-          {/* Short luminous arm into card edge (no double overlapping full-height bar) */}
-          <div
-            className="h-[2px] flex-1"
-            style={{
-              background: isSpineLeft
-                ? `linear-gradient(270deg, ${c}, ${c}55)`
-                : `linear-gradient(90deg, ${c}, ${c}55)`,
+          <button
+            type="button"
+            title="Click to remove timeline marker"
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onChangeStyle?.(id, "default");
             }}
-          />
+            className="grid h-6 w-6 shrink-0 place-items-center rounded-full border-2 bg-[#07090F] transition hover:scale-110"
+            style={{ borderColor: c, boxShadow: `0 0 12px ${c}99` }}
+          >
+            {data.status === "ALREADY_LEARNED" ? (
+              <Check size={12} style={{ color: c }} />
+            ) : (
+              <span className="h-2 w-2 rounded-full" style={{ background: c }} />
+            )}
+          </button>
+          <div className="h-[2px] flex-1" style={{ background: c, opacity: 0.75 }} />
         </div>
       )}
 
@@ -140,7 +141,7 @@ function TopicNodeImpl({ id, data, selected }) {
           borderColor: selected ? "#22D3EE" : isHub ? c : `${c}88`,
           background: isHub
             ? `radial-gradient(120% 90% at 50% 0%, ${c}22, #111521 68%)`
-            : `linear-gradient(175deg, ${c}10, #111521 48%, #0E121B)`,
+            : `linear-gradient(175deg, ${c}12, #111521 48%, #0E121B)`,
           boxShadow: data.highlighted
             ? "0 0 0 2px #22D3EE, 0 0 36px -2px #22D3EE"
             : selected
@@ -149,7 +150,7 @@ function TopicNodeImpl({ id, data, selected }) {
                 ? `0 0 0 1px ${c}55, 0 0 34px -4px ${c}88`
                 : `0 12px 26px -14px rgba(0,0,0,0.9), 0 0 20px -10px ${c}aa`,
         }}
-        className={`relative min-w-[190px] max-w-[238px] rounded-xl border px-3.5 py-2.5 text-sm transition-shadow ${
+        className={`relative min-w-[190px] max-w-[238px] rounded-xl border px-3.5 py-2.5 text-sm transition-all duration-200 ${
           data.status === "TO_MASTER" ? "node-live" : ""
         } ${isHub ? "rounded-2xl px-4 py-3" : ""}`}
       >
@@ -169,7 +170,7 @@ function TopicNodeImpl({ id, data, selected }) {
               e.stopPropagation();
               data.onCycleStatus?.(id);
             }}
-            className="nodrag mt-1 h-3 w-3 shrink-0 rounded-full border transition hover:scale-125"
+            className="nodrag mt-1 h-3 w-3 shrink-0 rounded-full border transition-transform hover:scale-125 active:scale-95"
             style={{
               background: data.status === "TO_LEARN" ? "transparent" : c,
               borderColor: c,
@@ -236,7 +237,7 @@ function TopicNodeImpl({ id, data, selected }) {
         {pct > 0 && (
           <div className="mb-2 h-1 overflow-hidden rounded-full bg-white/10">
             <div
-              className="h-full rounded-full transition-all"
+              className="h-full rounded-full transition-all duration-500"
               style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${c}, #ffffffcc)` }}
             />
           </div>
@@ -297,7 +298,7 @@ function TopicNodeImpl({ id, data, selected }) {
           )}
         </div>
 
-        {/* Hover '+' Quick Spawn & Arrange Trigger (placed on opposite side of spine-left dot so they never overlap) */}
+        {/* Hover '+' Quick Spawn & Arrange Trigger */}
         <button
           type="button"
           title="Add child, timeline step, multi-branch, or arrange"
@@ -329,10 +330,23 @@ function HybridEdgeImpl({
   selected,
   markerEnd,
 }) {
-  const effectiveType =
-    data.edgeType && data.edgeType !== "default" ? data.edgeType : (data.defaultEdgeType || "bezier");
+  const isTimelineEdge =
+    data.edgeType === "spine" ||
+    data.targetNodeStyle === "spine" ||
+    data.targetNodeStyle === "spine-left";
+
+  const effectiveType = isTimelineEdge
+    ? "spine"
+    : data.edgeType && data.edgeType !== "default"
+      ? data.edgeType
+      : (data.defaultEdgeType || "bezier");
+
+  // Always honor explicit animation toggle (never silently blocked by lite!)
   const isAnimated =
-    !data.lite && (data.animated !== null && data.animated !== undefined ? data.animated : Boolean(data.defaultAnimated));
+    data.animated !== null && data.animated !== undefined
+      ? Boolean(data.animated)
+      : Boolean(data.defaultAnimated);
+
   const srcColor = data.sourceColor || "#38BDF8";
   const tgtColor = data.targetColor || data.strokeColor || "#38BDF8";
   const gradId = `wl-edge-grad-${String(id).replace(/[^a-zA-Z0-9_-]/g, "")}`;
@@ -341,8 +355,17 @@ function HybridEdgeImpl({
   let edgePath = "";
   let labelX = 0;
   let labelY = 0;
+  let dotX = null;
+  let dotY = null;
 
-  if (effectiveType === "smoothstep" || effectiveType === "spine") {
+  if (effectiveType === "spine") {
+    const geom = buildSpineGeometry(sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition);
+    edgePath = geom.edgePath;
+    dotX = geom.dotX;
+    dotY = geom.dotY;
+    labelX = geom.labelX;
+    labelY = geom.labelY;
+  } else if (effectiveType === "smoothstep") {
     [edgePath, labelX, labelY] = getSmoothStepPath({ ...params, borderRadius: 18 });
   } else if (effectiveType === "straight") {
     [edgePath, labelX, labelY] = getStraightPath(params);
@@ -352,6 +375,7 @@ function HybridEdgeImpl({
 
   const strokeRef = selected ? "#F472B6" : data.lite ? tgtColor : `url(#${gradId})`;
   const dimmed = Boolean(data.dimmed);
+  const showEnergyBead = isAnimated && !dimmed && edgePath && (selected || data.showBeads);
 
   return (
     <g className="react-flow__edge">
@@ -386,12 +410,13 @@ function HybridEdgeImpl({
         d={edgePath}
         fill="none"
         stroke={strokeRef}
-        strokeWidth={selected ? 10 : 7}
+        strokeWidth={selected ? 10 : isTimelineEdge ? 8 : 7}
         strokeLinecap="round"
+        strokeLinejoin="round"
         className="edge-halo"
         style={{
           display: data.lite && !selected ? "none" : undefined,
-          opacity: dimmed ? 0.03 : selected ? 0.36 : 0.16,
+          opacity: dimmed ? 0.03 : selected ? 0.38 : isTimelineEdge ? 0.22 : 0.16,
           pointerEvents: "none",
         }}
       />
@@ -402,25 +427,24 @@ function HybridEdgeImpl({
         d={edgePath}
         fill="none"
         markerEnd={markerEnd}
-        className="react-flow__edge-path"
+        className={`react-flow__edge-path ${isAnimated ? "edge-flow-anim" : ""}`}
         style={{
           stroke: strokeRef,
-          strokeWidth: selected ? 2.8 : 2.2,
+          strokeWidth: selected ? 2.8 : isTimelineEdge ? 2.5 : 2.2,
           strokeLinecap: "round",
-          strokeDasharray: isAnimated ? "8 6" : "none",
-          animation: isAnimated ? "dashFlow 1s linear infinite" : "none",
-          opacity: dimmed ? 0.14 : 0.94,
+          strokeLinejoin: "round",
+          opacity: dimmed ? 0.14 : 0.95,
         }}
       />
 
-      {/* Traveling Glowing Energy Pulse Bead on selected animated connection */}
-      {isAnimated && selected && !dimmed && edgePath && (
+      {/* Traveling Glowing Energy Pulse Bead along animated cables */}
+      {showEnergyBead && (
         <g style={{ pointerEvents: "none" }}>
-          <circle r={4.2} fill="#F472B6" opacity="0.85">
-            <animateMotion dur="2.2s" repeatCount="indefinite" path={edgePath} />
+          <circle r={selected ? 4.4 : 3.4} fill={selected ? "#F472B6" : tgtColor} opacity="0.88">
+            <animateMotion dur={isTimelineEdge ? "2.4s" : "2.1s"} repeatCount="indefinite" path={edgePath} />
           </circle>
-          <circle r="1.4" fill="#FFFFFF" opacity="0.95">
-            <animateMotion dur="2.2s" repeatCount="indefinite" path={edgePath} />
+          <circle r="1.4" fill="#FFFFFF" opacity="0.96">
+            <animateMotion dur={isTimelineEdge ? "2.4s" : "2.1s"} repeatCount="indefinite" path={edgePath} />
           </circle>
         </g>
       )}
@@ -428,9 +452,78 @@ function HybridEdgeImpl({
       {/* Anchor Terminal Dots */}
       {!dimmed && (selected || !data.lite) && (
         <>
-          <circle cx={sourceX} cy={sourceY} r="2.6" fill={selected ? "#F472B6" : srcColor} opacity="0.8" style={{ pointerEvents: "none" }} />
+          <circle cx={sourceX} cy={sourceY} r="2.6" fill={selected ? "#F472B6" : srcColor} opacity="0.85" style={{ pointerEvents: "none" }} />
           <circle cx={targetX} cy={targetY} r="2.6" fill={selected ? "#F472B6" : tgtColor} opacity="0.9" style={{ pointerEvents: "none" }} />
         </>
+      )}
+
+      {/* Interactive Timeline Milestone Circle sitting DEAD CENTER on the Timeline Line */}
+      {isTimelineEdge && dotX !== null && dotY !== null && !dimmed && (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: "absolute",
+              transform: `translate(-50%, -50%) translate(${dotX}px,${dotY}px)`,
+              pointerEvents: "all",
+              "--dot-c": tgtColor,
+            }}
+            className="nodrag nopan group/dot z-20"
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onSelectEdge?.(id, e);
+              }}
+              title="Timeline milestone · Click for options"
+              aria-label="Timeline milestone"
+              className={`grid h-6 w-6 place-items-center rounded-full border-2 bg-[#07090F] transition-transform duration-150 hover:scale-125 ${
+                data.targetStatus === "TO_MASTER" ? "timeline-dot-live" : ""
+              }`}
+              style={{
+                borderColor: selected ? "#F472B6" : tgtColor,
+                boxShadow: selected ? "0 0 16px #F472B6cc" : `0 0 14px ${tgtColor}aa`,
+              }}
+            >
+              {data.targetStatus === "ALREADY_LEARNED" ? (
+                <Check size={12} style={{ color: selected ? "#F472B6" : tgtColor }} />
+              ) : (
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ background: selected ? "#F472B6" : tgtColor }}
+                />
+              )}
+            </button>
+
+            {/* Quick Hover Pill above Milestone Dot: Insert Step (+) & Remove Timeline (×) */}
+            <div className="pointer-events-auto absolute -top-7 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/15 bg-[#0F131D] p-0.5 opacity-0 shadow-lg transition group-hover/dot:opacity-100">
+              <button
+                type="button"
+                title="Insert a new timeline step on this line"
+                aria-label="Insert step on timeline"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onInsertStep?.(id);
+                }}
+                className="grid h-4 w-4 place-items-center rounded-full text-emerald-300 hover:bg-emerald-500/20"
+              >
+                <Plus size={10} />
+              </button>
+              <button
+                type="button"
+                title="Remove timeline style from this line"
+                aria-label="Remove timeline style"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onRemoveTimelineEdge?.(id);
+                }}
+                className="grid h-4 w-4 place-items-center rounded-full text-red-400 hover:bg-red-500/20"
+              >
+                <X size={10} />
+              </button>
+            </div>
+          </div>
+        </EdgeLabelRenderer>
       )}
 
       {/* Editable Pill Edge Label */}

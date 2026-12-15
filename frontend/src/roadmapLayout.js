@@ -113,13 +113,14 @@ export function computeLayout(mode, anchorId, nodes, edges) {
   for (const e of edges) {
     edgeByPair.set(`${e.source}->${e.target}`, e);
   }
-  const setPairEdge = (s, t, sh, th) => {
+  const setPairEdge = (s, t, sh, th, edgeType = "default") => {
     const e = edgeByPair.get(`${s}->${t}`);
     if (e) {
       edgeMap.set(e.id, {
         id: e.id,
         source_handle: sh,
         target_handle: th,
+        edge_type: edgeType,
       });
     }
   };
@@ -163,7 +164,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       let cursor = offsetUnits;
       for (const k of kids) {
         const kSpan = spanCache.get(k) || 1;
-        setPairEdge(id, k, horizontal ? "right" : "bottom", horizontal ? "left" : "top");
+        setPairEdge(id, k, horizontal ? "right" : "bottom", horizontal ? "left" : "top", "default");
         place(k, depth + 1, cursor);
         cursor += kSpan;
       }
@@ -203,7 +204,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
         placed.add(sk);
         posMap.set(sk, { x: Math.round(baseX), y: Math.round(y) });
         styleMap.set(sk, "default");
-        setPairEdge(parentId, sk, side === "left" ? "left" : "right", side === "left" ? "right" : "left");
+        setPairEdge(parentId, sk, side === "left" ? "left" : "right", side === "left" ? "right" : "left", "default");
         const nextY = placeSideTree(sk, baseX + stepDelta, y, side);
         y = Math.max(nextY, y + NODE_H + 26);
       }
@@ -214,11 +215,12 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       placed.add(k);
       const side = direction === "both" ? (idx % 2 === 0 ? "right" : "left") : direction;
       const isLeft = side === "left";
-      // Root's bottom handle sits at startX + NODE_W/2 (~110). Offset cards cleanly left or right of that vertical axis.
-      const stepX = isLeft ? startX - 180 : startX + 180;
+      // Symmetrical around the root's center bottom handle (~startX + 100):
+      // Right card left edge at startX + 175 (+75px); Left card right edge at startX - 175 + 200 = startX + 25 (-75px)
+      const stepX = isLeft ? startX - 175 : startX + 175;
       posMap.set(k, { x: Math.round(stepX), y: Math.round(curY) });
       styleMap.set(k, isLeft ? "spine-left" : "spine");
-      setPairEdge(rootId, k, "bottom", isLeft ? "right" : "left");
+      setPairEdge(rootId, k, "bottom", isLeft ? "right" : "left", "spine");
       const subBaseX = isLeft ? stepX - (NODE_W + 76) : stepX + (NODE_W + 76);
       const subEnd = placeSideTree(k, subBaseX, curY, side);
       curY = Math.max(subEnd, curY + NODE_H + 40);
@@ -248,7 +250,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       posMap.set(k, { x: kx, y: ky });
       styleMap.set(k, "default");
       const { sourceHandle, targetHandle } = getHandleForAngle(angle);
-      setPairEdge(rootId, k, sourceHandle, targetHandle);
+      setPairEdge(rootId, k, sourceHandle, targetHandle, "default");
 
       const grandKids = (childrenMap.get(k) || []).filter((g) => !placed.has(g));
       const gCount = grandKids.length;
@@ -264,7 +266,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
           });
           styleMap.set(g, "default");
           const gh = getHandleForAngle(gAngle);
-          setPairEdge(k, g, gh.sourceHandle, gh.targetHandle);
+          setPairEdge(k, g, gh.sourceHandle, gh.targetHandle, "default");
         });
       }
     });
