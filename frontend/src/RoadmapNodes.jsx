@@ -6,8 +6,10 @@ import {
   getBezierPath,
   getSmoothStepPath,
   getStraightPath,
+  useReactFlow,
 } from "reactflow";
-import { Check, ChevronDown, FileText, Link2, Minus, Plus, X } from "lucide-react";
+import { Check, ChevronDown, FileText, Link2, Minus, Plus, Trash2, X } from "lucide-react";
+import { BLOCK_COLORS } from "./nodeShapes.jsx";
 
 const STATUS_META = {
   TO_LEARN: { label: "To Learn", pill: "Pending", color: "#A78BFA" },
@@ -21,7 +23,6 @@ function buildSpineGeometry(sourceX, sourceY, targetX, targetY, sourcePosition, 
   const isVerticalStart = sourcePosition === Position.Bottom || sourcePosition === Position.Top;
 
   if (isVerticalStart) {
-    // Classic vertical timeline trunk dropping straight down from parent handle, passing dead-center through milestone dot, then branching right or left
     if (targetPosition === Position.Left && sourceX < targetX - 22) {
       const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${targetY} L ${targetX} ${targetY}`;
       return { edgePath, dotX: sourceX, dotY: targetY, labelX: (sourceX + targetX) / 2, labelY: targetY - 14 };
@@ -30,21 +31,18 @@ function buildSpineGeometry(sourceX, sourceY, targetX, targetY, sourcePosition, 
       const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${targetY} L ${targetX} ${targetY}`;
       return { edgePath, dotX: sourceX, dotY: targetY, labelX: (sourceX + targetX) / 2, labelY: targetY - 14 };
     }
-    // Nearly vertical stack (e.g. bottom -> top directly below)
     if (Math.abs(targetX - sourceX) <= 28) {
       const mx = (sourceX + targetX) / 2;
       const my = (sourceY + targetY) / 2;
       const edgePath = `M ${sourceX} ${sourceY} L ${targetX} ${targetY}`;
       return { edgePath, dotX: mx, dotY: my, labelX: mx + 34, labelY: my };
     }
-    // Vertical start to top/bottom handle with horizontal offset
     const midY = sourceY + (targetY - sourceY) * 0.5;
     const edgePath = `M ${sourceX} ${sourceY} L ${sourceX} ${midY} L ${targetX} ${midY} L ${targetX} ${targetY}`;
     const mx = (sourceX + targetX) / 2;
     return { edgePath, dotX: mx, dotY: midY, labelX: mx, labelY: midY - 22 };
   }
 
-  // Horizontal start (Right / Left handle): straight horizontal or stepped vertical spine
   if (Math.abs(targetY - sourceY) <= 24) {
     const mx = (sourceX + targetX) / 2;
     const my = (sourceY + targetY) / 2;
@@ -58,8 +56,10 @@ function buildSpineGeometry(sourceX, sourceY, targetX, targetY, sourcePosition, 
 
 function TopicNodeImpl({ id, data, selected }) {
   const meta = STATUS_META[data.status] || STATUS_META.TO_LEARN;
-  const c = meta.color;
+  const statusColor = meta.color;
+  const c = data.nodeColor || statusColor;
   const pct = PCT[data.status] ?? 0;
+  const shape = data.nodeShape || "rect";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(data.label);
   const inputRef = useRef(null);
@@ -98,9 +98,66 @@ function TopicNodeImpl({ id, data, selected }) {
   const hiddenCount = data.hiddenCount || 0;
   const isCollapsed = Boolean(data.collapsed);
   const stats = data.branchStats;
-
-  // Orphan timeline node fallback: only draw node-attached dot if the node has NO incoming edge drawing the trunk dot
   const showFallbackSpineDot = isSpine && parentCount === 0;
+
+  const isCircle = shape === "circle";
+  const isDiamond = shape === "diamond";
+  const isHex = shape === "hexagon";
+  const isBevel = shape === "bevel";
+  const isPill = shape === "pill";
+  const isNote = shape === "note";
+  const isSvgFramed = isHex || isDiamond || isBevel;
+
+  const borderColor = selected ? "#22D3EE" : isHub ? c : `${c}aa`;
+  const cardGlow = data.highlighted
+    ? "0 0 0 2px #22D3EE, 0 0 36px -2px #22D3EE"
+    : selected
+      ? `0 0 0 1px #22D3EE88, 0 0 28px -5px ${c}`
+      : isHub
+        ? `0 0 0 1px ${c}55, 0 0 34px -4px ${c}88`
+        : `0 12px 26px -14px rgba(0,0,0,0.9), 0 0 20px -10px ${c}aa`;
+
+  const renderTitle = (centered = false) =>
+    editing ? (
+      <input
+        ref={inputRef}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commitRename}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") commitRename();
+          if (e.key === "Escape") {
+            setDraft(data.label);
+            setEditing(false);
+            data.onClearAutoRename?.();
+          }
+        }}
+        onClick={(e) => e.stopPropagation()}
+        className={`nodrag nopan w-full rounded bg-[#161A25] px-1.5 py-0.5 text-sm font-semibold text-white outline-none ring-1 ring-cyan-400 ${
+          centered ? "text-center text-xs" : ""
+        }`}
+      />
+    ) : (
+      <div
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          setEditing(true);
+          setTimeout(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }, 20);
+        }}
+        title="Double-click to rename"
+        className={`cursor-text break-words font-semibold leading-snug text-slate-100 ${
+          centered ? "line-clamp-3 text-center text-xs" : "line-clamp-2"
+        }`}
+      >
+        {data.label}
+      </div>
+    );
+
+  const isCompactCentered = isCircle || isDiamond;
 
   return (
     <div
@@ -135,179 +192,256 @@ function TopicNodeImpl({ id, data, selected }) {
         </div>
       )}
 
-      {/* Main Studio Node Card */}
       <div
-        style={{
-          borderColor: selected ? "#22D3EE" : isHub ? c : `${c}88`,
-          background: isHub
-            ? `radial-gradient(120% 90% at 50% 0%, ${c}22, #111521 68%)`
-            : `linear-gradient(175deg, ${c}12, #111521 48%, #0E121B)`,
-          boxShadow: data.highlighted
-            ? "0 0 0 2px #22D3EE, 0 0 36px -2px #22D3EE"
-            : selected
-              ? `0 0 0 1px #22D3EE88, 0 0 28px -5px ${c}`
-              : isHub
-                ? `0 0 0 1px ${c}55, 0 0 34px -4px ${c}88`
-                : `0 12px 26px -14px rgba(0,0,0,0.9), 0 0 20px -10px ${c}aa`,
-        }}
-        className={`relative min-w-[190px] max-w-[238px] rounded-xl border px-3.5 py-2.5 text-sm transition-all duration-200 ${
-          data.status === "TO_MASTER" ? "node-live" : ""
-        } ${isHub ? "rounded-2xl px-4 py-3" : ""}`}
+        style={
+          isSvgFramed
+            ? {
+                filter: data.highlighted
+                  ? "drop-shadow(0 0 10px rgba(34,211,238,0.85))"
+                  : selected
+                    ? `drop-shadow(0 0 10px ${c}aa)`
+                    : "drop-shadow(0 8px 16px rgba(0,0,0,0.65))",
+              }
+            : {
+                borderColor,
+                borderLeftColor: isNote ? c : borderColor,
+                background: isNote
+                  ? `linear-gradient(155deg, ${c}1e, #151822 52%, #11131C)`
+                  : isHub || isCircle
+                    ? `radial-gradient(110% 95% at 50% 10%, ${c}28, #111521 68%)`
+                    : `linear-gradient(175deg, ${c}14, #111521 48%, #0E121B)`,
+                boxShadow: cardGlow,
+              }
+        }
+        className={`relative text-sm transition-all duration-200 ${
+          data.status === "TO_MASTER" && !isSvgFramed ? "node-live" : ""
+        } ${
+          isCircle
+            ? "flex h-[118px] w-[118px] flex-col items-center justify-center rounded-full border-2 p-3 text-center"
+            : isDiamond
+              ? "flex h-[132px] w-[176px] flex-col items-center justify-center px-8 py-5 text-center"
+              : isHex
+                ? "min-w-[208px] max-w-[248px] px-7 py-3"
+                : isBevel
+                  ? "min-w-[196px] max-w-[240px] px-4 py-2.5"
+                  : isPill
+                    ? "min-w-[194px] max-w-[244px] rounded-full border px-5 py-2.5"
+                    : isNote
+                      ? "min-w-[192px] max-w-[240px] rounded-r-xl rounded-bl-xl border border-l-4 px-3.5 py-2.5"
+                      : `min-w-[190px] max-w-[238px] border px-3.5 py-2.5 ${isHub ? "rounded-2xl px-4 py-3" : "rounded-xl"}`
+        }`}
       >
-        {/* 4-Side Loose Handles (8px visible dot + outward-only touch target via CSS) */}
+        {isSvgFramed && (
+          <svg
+            viewBox="0 0 100 100"
+            preserveAspectRatio="none"
+            className="pointer-events-none absolute inset-0 h-full w-full"
+          >
+            <polygon
+              points={
+                isHex
+                  ? "11,2 89,2 99,50 89,98 11,98 1,50"
+                  : isDiamond
+                    ? "50,2 98,50 50,98 2,50"
+                    : "7,2 93,2 98,16 98,84 93,98 7,98 2,84 2,16"
+              }
+              fill="#111521"
+              stroke={borderColor}
+              strokeWidth={selected ? 2.4 : 1.7}
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+            />
+            <polygon
+              points={
+                isHex
+                  ? "11,2 89,2 99,50 89,98 11,98 1,50"
+                  : isDiamond
+                    ? "50,2 98,50 50,98 2,50"
+                    : "7,2 93,2 98,16 98,84 93,98 7,98 2,84 2,16"
+              }
+              fill={c}
+              fillOpacity={isHub ? 0.14 : 0.08}
+            />
+          </svg>
+        )}
+
+        {isNote && (
+          <svg viewBox="0 0 18 18" className="pointer-events-none absolute right-0 top-0 h-4 w-4">
+            <path d="M0 0 L18 18 L0 18 Z" fill={c} fillOpacity="0.28" />
+          </svg>
+        )}
+
         <Handle type="source" position={Position.Top} id="top" />
         <Handle type="source" position={Position.Right} id="right" />
         <Handle type="source" position={Position.Bottom} id="bottom" />
         <Handle type="source" position={Position.Left} id="left" />
 
-        {/* Header Row: Status cycle dot + Title + Notes button */}
-        <div className="mb-1.5 flex items-start gap-2">
-          <button
-            type="button"
-            title="Click to cycle status"
-            aria-label="Cycle topic status"
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onCycleStatus?.(id);
-            }}
-            className="nodrag mt-1 h-3 w-3 shrink-0 rounded-full border transition-transform hover:scale-125 active:scale-95"
-            style={{
-              background: data.status === "TO_LEARN" ? "transparent" : c,
-              borderColor: c,
-              boxShadow: `0 0 8px ${c}99`,
-            }}
-          />
-
-          <div className="min-w-0 flex-1">
-            {editing ? (
-              <input
-                ref={inputRef}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onBlur={commitRename}
-                onKeyDown={(e) => {
+        {isCompactCentered ? (
+          <div className="relative z-10 flex w-full flex-col items-center gap-1">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                title="Click to cycle status"
+                aria-label="Cycle topic status"
+                onClick={(e) => {
                   e.stopPropagation();
-                  if (e.key === "Enter") commitRename();
-                  if (e.key === "Escape") {
-                    setDraft(data.label);
-                    setEditing(false);
-                    data.onClearAutoRename?.();
-                  }
+                  data.onCycleStatus?.(id);
                 }}
-                onClick={(e) => e.stopPropagation()}
-                className="nodrag nopan w-full rounded bg-[#161A25] px-1.5 py-0.5 text-sm font-semibold text-white outline-none ring-1 ring-cyan-400"
+                className="nodrag h-2.5 w-2.5 rounded-full border transition-transform hover:scale-125"
+                style={{
+                  background: data.status === "TO_LEARN" ? "transparent" : statusColor,
+                  borderColor: statusColor,
+                  boxShadow: `0 0 6px ${statusColor}99`,
+                }}
               />
-            ) : (
-              <div
-                onDoubleClick={(e) => {
+              <button
+                type="button"
+                title={hasNotes ? "Open notes (documented)" : "Open notes"}
+                aria-label="Open notes"
+                onClick={(e) => {
                   e.stopPropagation();
-                  setEditing(true);
-                  setTimeout(() => {
-                    inputRef.current?.focus();
-                    inputRef.current?.select();
-                  }, 20);
+                  data.onOpenNotes?.(id);
                 }}
-                title="Double-click to rename"
-                className="line-clamp-2 cursor-text break-words font-semibold leading-snug text-slate-100"
+                className={`nodrag rounded p-0.5 transition ${
+                  hasNotes ? "text-cyan-300" : "text-slate-500 hover:text-slate-200"
+                }`}
               >
-                {data.label}
-              </div>
-            )}
-          </div>
-
-          <button
-            type="button"
-            title={hasNotes ? "Open notes (documented)" : "Open notes"}
-            aria-label="Open notes"
-            onClick={(e) => {
-              e.stopPropagation();
-              data.onOpenNotes?.(id);
-            }}
-            className={`nodrag shrink-0 rounded-md p-1 transition ${
-              hasNotes
-                ? "bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
-                : "text-slate-500 opacity-70 hover:bg-white/10 hover:text-slate-200"
-            }`}
-          >
-            <FileText size={13} />
-          </button>
-        </div>
-
-        {/* Progress Bar (hidden when 0% pending) */}
-        {pct > 0 && (
-          <div className="mb-2 h-1 overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full transition-all duration-500"
-              style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${c}, #ffffffcc)` }}
-            />
-          </div>
-        )}
-
-        {/* Footer Row: Status Pill + Hub/Multi-Parent/Branch Stats + Collapse Toggle */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
+                <FileText size={11} />
+              </button>
+            </div>
+            <div className="w-full px-1">{renderTitle(true)}</div>
             <span
-              className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-              style={{ color: c, background: `${c}1f` }}
+              className="rounded-full px-1.5 py-0.5 font-mono text-[9px] font-semibold"
+              style={{ color: statusColor, background: `${statusColor}1f` }}
             >
               {meta.pill}
             </span>
-            {isHub && (
-              <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-slate-200">
-                Hub
-              </span>
-            )}
-            {parentCount > 1 && (
-              <span
-                title={`Linked from ${parentCount} parent topics`}
-                className="inline-flex items-center gap-0.5 rounded bg-cyan-500/10 px-1 py-0.5 font-mono text-[9px] text-cyan-300"
+            {childCount > 0 && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onToggleCollapse?.(id);
+                }}
+                className="nodrag rounded border border-white/15 bg-black/30 px-1 py-0 font-mono text-[9px] text-cyan-300"
               >
-                <Link2 size={9} />{parentCount}
-              </span>
-            )}
-            {stats && stats.total > 0 && !isCollapsed && (
-              <span className="font-mono text-[10px] text-[var(--mute)]">
-                {stats.done}/{stats.total}
-              </span>
+                {isCollapsed ? `+${hiddenCount}` : "−"}
+              </button>
             )}
           </div>
+        ) : (
+          <div className="relative z-10">
+            <div className="mb-1.5 flex items-start gap-2">
+              <button
+                type="button"
+                title="Click to cycle status"
+                aria-label="Cycle topic status"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onCycleStatus?.(id);
+                }}
+                className="nodrag mt-1 h-3 w-3 shrink-0 rounded-full border transition-transform hover:scale-125 active:scale-95"
+                style={{
+                  background: data.status === "TO_LEARN" ? "transparent" : statusColor,
+                  borderColor: statusColor,
+                  boxShadow: `0 0 8px ${statusColor}99`,
+                }}
+              />
 
-          {childCount > 0 && (
-            <button
-              type="button"
-              title={isCollapsed ? `Expand ${hiddenCount} hidden topics` : "Collapse branch"}
-              aria-label={isCollapsed ? "Expand branch" : "Collapse branch"}
-              onClick={(e) => {
-                e.stopPropagation();
-                data.onToggleCollapse?.(id);
-              }}
-              className={`nodrag flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
-                isCollapsed
-                  ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
-                  : "border-white/10 bg-white/5 text-slate-400 hover:border-white/25 hover:text-white"
-              }`}
-            >
-              {isCollapsed ? (
-                <>
-                  <ChevronDown size={11} />+{hiddenCount}
-                </>
-              ) : (
-                <Minus size={10} />
+              <div className="min-w-0 flex-1">{renderTitle(false)}</div>
+
+              <button
+                type="button"
+                title={hasNotes ? "Open notes (documented)" : "Open notes"}
+                aria-label="Open notes"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onOpenNotes?.(id);
+                }}
+                className={`nodrag shrink-0 rounded-md p-1 transition ${
+                  hasNotes
+                    ? "bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
+                    : "text-slate-500 opacity-70 hover:bg-white/10 hover:text-slate-200"
+                }`}
+              >
+                <FileText size={13} />
+              </button>
+            </div>
+
+            {pct > 0 && (
+              <div className="mb-2 h-1 overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all duration-500"
+                  style={{ width: `${pct}%`, background: `linear-gradient(90deg, ${statusColor}, #ffffffcc)` }}
+                />
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                  style={{ color: statusColor, background: `${statusColor}1f` }}
+                >
+                  {meta.pill}
+                </span>
+                {isHub && (
+                  <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-slate-200">
+                    Hub
+                  </span>
+                )}
+                {parentCount > 1 && (
+                  <span
+                    title={`Linked from ${parentCount} parent topics`}
+                    className="inline-flex items-center gap-0.5 rounded bg-cyan-500/10 px-1 py-0.5 font-mono text-[9px] text-cyan-300"
+                  >
+                    <Link2 size={9} />{parentCount}
+                  </span>
+                )}
+                {stats && stats.total > 0 && !isCollapsed && (
+                  <span className="font-mono text-[10px] text-[var(--mute)]">
+                    {stats.done}/{stats.total}
+                  </span>
+                )}
+              </div>
+
+              {childCount > 0 && (
+                <button
+                  type="button"
+                  title={isCollapsed ? `Expand ${hiddenCount} hidden topics` : "Collapse branch"}
+                  aria-label={isCollapsed ? "Expand branch" : "Collapse branch"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    data.onToggleCollapse?.(id);
+                  }}
+                  className={`nodrag flex items-center gap-0.5 rounded-md border px-1.5 py-0.5 font-mono text-[10px] font-semibold transition ${
+                    isCollapsed
+                      ? "border-cyan-400/50 bg-cyan-500/15 text-cyan-300 hover:bg-cyan-500/25"
+                      : "border-white/10 bg-white/5 text-slate-400 hover:border-white/25 hover:text-white"
+                  }`}
+                >
+                  {isCollapsed ? (
+                    <>
+                      <ChevronDown size={11} />+{hiddenCount}
+                    </>
+                  ) : (
+                    <Minus size={10} />
+                  )}
+                </button>
               )}
-            </button>
-          )}
-        </div>
+            </div>
+          </div>
+        )}
 
-        {/* Hover '+' Quick Spawn & Arrange Trigger */}
         <button
           type="button"
-          title="Add child, timeline step, multi-branch, or arrange"
+          title="Add child, timeline step, apply shape to branch, or wrap in block"
           aria-label="Spawn or arrange branch"
           onClick={(e) => {
             e.stopPropagation();
             data.onOpenSpawnMenu?.(id, e);
           }}
-          className={`nodrag absolute top-1/2 z-10 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-cyan-400/70 bg-[#0F131D] text-cyan-300 opacity-90 shadow-[0_0_12px_rgba(34,211,238,0.45)] transition hover:scale-110 hover:bg-cyan-400 hover:text-[#07090F] sm:opacity-0 sm:group-hover:opacity-100 ${
+          className={`nodrag absolute top-1/2 z-20 grid h-6 w-6 -translate-y-1/2 place-items-center rounded-full border border-cyan-400/70 bg-[#0F131D] text-cyan-300 opacity-90 shadow-[0_0_12px_rgba(34,211,238,0.45)] transition hover:scale-110 hover:bg-cyan-400 hover:text-[#07090F] sm:opacity-0 sm:group-hover:opacity-100 ${
             isSpineLeft ? "-left-3" : "-right-3"
           }`}
         >
@@ -318,6 +452,245 @@ function TopicNodeImpl({ id, data, selected }) {
   );
 }
 
+/* ==================== GROUP BLOCK & CUSTOM STRAIGHT-LINE POLYGON NODE ==================== */
+function BlockNodeImpl({ data, selected }) {
+  const rf = useReactFlow();
+  const blockId = data.blockId;
+  const kind = data.kind || "box";
+  const color = data.color || "#38BDF8";
+  const dashed = data.dashed !== false;
+  const width = Math.max(90, data.width || 320);
+  const height = Math.max(70, data.height || 240);
+  const points = Array.isArray(data.points) ? data.points : [];
+
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(data.label || "");
+  const [resizing, setResizing] = useState(null);
+  const inputRef = useRef(null);
+
+  useEffect(() => {
+    setDraft(data.label || "");
+  }, [data.label]);
+
+  const commitLabel = () => {
+    setEditing(false);
+    const clean = draft.trim();
+    if (clean !== (data.label || "")) {
+      data.onUpdateBlock?.(blockId, { label: clean });
+    }
+  };
+
+  const startResize = (e) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const startFlow = rf.screenToFlowPosition
+      ? rf.screenToFlowPosition({ x: e.clientX, y: e.clientY })
+      : { x: e.clientX, y: e.clientY };
+    const startW = width;
+    const startH = height;
+    const origPts = points.map((p) => [p[0], p[1]]);
+    let latestW = startW;
+    let latestH = startH;
+
+    const onMove = (ev) => {
+      const curFlow = rf.screenToFlowPosition
+        ? rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY })
+        : { x: ev.clientX, y: ev.clientY };
+      latestW = Math.max(110, Math.round(startW + (curFlow.x - startFlow.x)));
+      latestH = Math.max(80, Math.round(startH + (curFlow.y - startFlow.y)));
+      setResizing({ w: latestW, h: latestH });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      setResizing(null);
+      if (latestW !== startW || latestH !== startH) {
+        const patch = { width: latestW, height: latestH };
+        if ((kind === "polygon" || kind === "polyline") && origPts.length >= 2) {
+          const sx = latestW / (startW || 1);
+          const sy = latestH / (startH || 1);
+          patch.points = origPts.map(([px, py]) => [Math.round(px * sx), Math.round(py * sy)]);
+        }
+        data.onUpdateBlock?.(blockId, patch);
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const w = resizing ? resizing.w : width;
+  const h = resizing ? resizing.h : height;
+  const sx = resizing && width ? w / width : 1;
+  const sy = resizing && height ? h / height : 1;
+  const scaledPts = points.map(([px, py]) => `${Math.round(px * sx)},${Math.round(py * sy)}`).join(" ");
+  const isPoly = kind === "polygon" || kind === "polyline";
+
+  return (
+    <div style={{ width: w, height: h }} className="group relative select-none">
+      {/* Floating Top Label Badge (drag handle + double-click to rename, e.g. PROXY) */}
+      <div
+        className="absolute left-3 -top-3.5 z-20 flex items-center gap-1.5 rounded-lg border px-2.5 py-0.5 text-xs font-extrabold uppercase tracking-wider shadow-lg transition"
+        style={{
+          borderColor: selected ? "#22D3EE" : `${color}99`,
+          background: "#0B0F1A",
+          color,
+        }}
+        onDoubleClick={(e) => {
+          e.stopPropagation();
+          setEditing(true);
+          setTimeout(() => {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+          }, 20);
+        }}
+        title="Drag to move block + enclosed nodes · Double-click to rename"
+      >
+        <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+        {editing ? (
+          <input
+            ref={inputRef}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={commitLabel}
+            onKeyDown={(e) => {
+              e.stopPropagation();
+              if (e.key === "Enter") commitLabel();
+              if (e.key === "Escape") {
+                setDraft(data.label || "");
+                setEditing(false);
+              }
+            }}
+            onClick={(e) => e.stopPropagation()}
+            placeholder="Block name..."
+            className="nodrag nopan w-28 bg-transparent text-xs font-bold uppercase text-white outline-none"
+          />
+        ) : (
+          <span>{data.label || (kind === "polyline" ? "Line" : "Group Block")}</span>
+        )}
+      </div>
+
+      {/* Selected Mini Controls Bar */}
+      {selected && (
+        <div
+          className="nodrag nopan pop absolute right-1 -top-11 z-30 flex items-center gap-1 rounded-xl border border-white/15 bg-[#0F131D] px-2 py-1 shadow-xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {BLOCK_COLORS.map((col) => (
+            <button
+              key={col}
+              type="button"
+              aria-label={`Color ${col}`}
+              onClick={() => data.onUpdateBlock?.(blockId, { color: col })}
+              className="h-4 w-4 rounded-full transition hover:scale-110"
+              style={{
+                background: col,
+                outline: color === col ? "2px solid white" : "none",
+                outlineOffset: 1,
+              }}
+            />
+          ))}
+          <span className="mx-0.5 h-4 w-px bg-white/15" />
+          <button
+            type="button"
+            onClick={() => data.onUpdateBlock?.(blockId, { dashed: !dashed })}
+            className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-200 hover:bg-white/10"
+            title="Toggle dashed or solid border"
+          >
+            {dashed ? "Dashed" : "Solid"}
+          </button>
+          {(kind === "box" || kind === "ellipse") && (
+            <button
+              type="button"
+              onClick={() => data.onUpdateBlock?.(blockId, { kind: kind === "box" ? "ellipse" : "box" })}
+              className="rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-300 hover:bg-white/10"
+              title="Switch Box ↔ Oval"
+            >
+              {kind === "box" ? "Oval" : "Box"}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => data.onDeleteBlock?.(blockId)}
+            aria-label="Delete block"
+            title="Delete block (keeps all topics inside)"
+            className="rounded p-1 text-red-400 hover:bg-red-500/15"
+          >
+            <Trash2 size={12} />
+          </button>
+        </div>
+      )}
+
+      {/* Visual Geometry */}
+      {isPoly ? (
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="h-full w-full overflow-visible">
+          {kind === "polygon" ? (
+            <polygon
+              points={scaledPts}
+              fill={color}
+              fillOpacity={selected ? 0.12 : 0.065}
+              stroke={selected ? "#22D3EE" : color}
+              strokeWidth={selected ? 2.6 : 2}
+              strokeDasharray={dashed ? "8 6" : "none"}
+              strokeLinejoin="round"
+            />
+          ) : (
+            <>
+              <polyline points={scaledPts} fill="none" stroke="transparent" strokeWidth={18} />
+              <polyline
+                points={scaledPts}
+                fill="none"
+                stroke={selected ? "#22D3EE" : color}
+                strokeWidth={selected ? 3 : 2.3}
+                strokeDasharray={dashed ? "8 6" : "none"}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </>
+          )}
+          {selected &&
+            points.map(([px, py], i) => (
+              <circle
+                key={i}
+                cx={Math.round(px * sx)}
+                cy={Math.round(py * sy)}
+                r="4"
+                fill="#07090F"
+                stroke="#22D3EE"
+                strokeWidth="2"
+              />
+            ))}
+        </svg>
+      ) : (
+        <div
+          className={`h-full w-full transition-colors ${kind === "ellipse" ? "rounded-full" : "rounded-2xl"}`}
+          style={{
+            border: `${selected ? 2.4 : 1.9}px ${dashed ? "dashed" : "solid"} ${selected ? "#22D3EE" : color}`,
+            background: `${color}${selected ? "1b" : "10"}`,
+            boxShadow: selected ? `0 0 24px -8px ${color}` : `inset 0 0 40px -24px ${color}`,
+          }}
+        />
+      )}
+
+      {/* Bottom-Right Corner Resize Handle */}
+      <button
+        type="button"
+        onPointerDown={startResize}
+        title="Drag to resize block"
+        aria-label="Resize block"
+        className={`nodrag nopan absolute -bottom-2 -right-2 z-20 grid h-5 w-5 cursor-nwse-resize place-items-center rounded-md border bg-[#0F131D] shadow transition ${
+          selected ? "opacity-100" : "opacity-0 group-hover:opacity-90"
+        }`}
+        style={{ borderColor: selected ? "#22D3EE" : color }}
+      >
+        <span className="h-2 w-2 rounded-xs" style={{ background: selected ? "#22D3EE" : color }} />
+      </button>
+    </div>
+  );
+}
+
+/* ==================== HYBRID EDGE ==================== */
 function HybridEdgeImpl({
   id,
   sourceX,
@@ -341,7 +714,6 @@ function HybridEdgeImpl({
       ? data.edgeType
       : (data.defaultEdgeType || "bezier");
 
-  // Always honor explicit animation toggle (never silently blocked by lite!)
   const isAnimated =
     data.animated !== null && data.animated !== undefined
       ? Boolean(data.animated)
@@ -396,16 +768,8 @@ function HybridEdgeImpl({
         </defs>
       )}
 
-      {/* Wide invisible hit target for easy click / double-click */}
-      <path
-        d={edgePath}
-        fill="none"
-        stroke="transparent"
-        strokeWidth={18}
-        className="react-flow__edge-interaction"
-      />
+      <path d={edgePath} fill="none" stroke="transparent" strokeWidth={18} className="react-flow__edge-interaction" />
 
-      {/* Outer Ambient Neon Glow Halo */}
       <path
         d={edgePath}
         fill="none"
@@ -421,7 +785,6 @@ function HybridEdgeImpl({
         }}
       />
 
-      {/* Crisp Luminous Inner Core Cable */}
       <path
         id={id}
         d={edgePath}
@@ -437,7 +800,6 @@ function HybridEdgeImpl({
         }}
       />
 
-      {/* Traveling Glowing Energy Pulse Bead along animated cables */}
       {showEnergyBead && (
         <g style={{ pointerEvents: "none" }}>
           <circle r={selected ? 4.4 : 3.4} fill={selected ? "#F472B6" : tgtColor} opacity="0.88">
@@ -449,7 +811,6 @@ function HybridEdgeImpl({
         </g>
       )}
 
-      {/* Anchor Terminal Dots */}
       {!dimmed && (selected || !data.lite) && (
         <>
           <circle cx={sourceX} cy={sourceY} r="2.6" fill={selected ? "#F472B6" : srcColor} opacity="0.85" style={{ pointerEvents: "none" }} />
@@ -457,7 +818,6 @@ function HybridEdgeImpl({
         </>
       )}
 
-      {/* Interactive Timeline Milestone Circle sitting DEAD CENTER on the Timeline Line */}
       {isTimelineEdge && dotX !== null && dotY !== null && !dimmed && (
         <EdgeLabelRenderer>
           <div
@@ -488,14 +848,10 @@ function HybridEdgeImpl({
               {data.targetStatus === "ALREADY_LEARNED" ? (
                 <Check size={12} style={{ color: selected ? "#F472B6" : tgtColor }} />
               ) : (
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ background: selected ? "#F472B6" : tgtColor }}
-                />
+                <span className="h-2 w-2 rounded-full" style={{ background: selected ? "#F472B6" : tgtColor }} />
               )}
             </button>
 
-            {/* Quick Hover Pill above Milestone Dot: Insert Step (+) & Remove Timeline (×) */}
             <div className="pointer-events-auto absolute -top-7 left-1/2 flex -translate-x-1/2 items-center gap-0.5 rounded-full border border-white/15 bg-[#0F131D] p-0.5 opacity-0 shadow-lg transition group-hover/dot:opacity-100">
               <button
                 type="button"
@@ -526,7 +882,6 @@ function HybridEdgeImpl({
         </EdgeLabelRenderer>
       )}
 
-      {/* Editable Pill Edge Label */}
       {data.label && (
         <EdgeLabelRenderer>
           <div
@@ -559,4 +914,5 @@ function HybridEdgeImpl({
 }
 
 export const TopicNode = memo(TopicNodeImpl);
+export const BlockNode = memo(BlockNodeImpl);
 export const HybridEdge = memo(HybridEdgeImpl);

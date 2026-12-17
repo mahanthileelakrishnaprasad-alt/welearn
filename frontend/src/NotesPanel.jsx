@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { STATUS } from "./ui.jsx";
+import { NODE_COLORS, NODE_SHAPES, ShapeGlyph } from "./nodeShapes.jsx";
 import {
   MarkdownPreview,
   joinNotesAndResources,
@@ -35,6 +36,7 @@ export default function NotesPanel({
   onAddParent,
   onRemoveParent,
   onChangeStyle,
+  onChangeAppearance,
   isMobile,
   onSave,
   onDelete,
@@ -43,6 +45,8 @@ export default function NotesPanel({
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState("TO_LEARN");
   const [nodeStyle, setNodeStyle] = useState("default");
+  const [nodeShape, setNodeShape] = useState("rect");
+  const [nodeColor, setNodeColor] = useState("");
   const [definition, setDefinition] = useState("");
   const [body, setBody] = useState("");
   const [resources, setResources] = useState([]);
@@ -64,6 +68,8 @@ export default function NotesPanel({
     setTitle(node.data.label || "");
     setStatus(node.data.status || "TO_LEARN");
     setNodeStyle(node.data.nodeStyle || "default");
+    setNodeShape(node.data.nodeShape || "rect");
+    setNodeColor(node.data.nodeColor || "");
     setDefinition(node.data.definition || "");
     setBody(parsed.body);
     setResources(parsed.resources);
@@ -74,16 +80,20 @@ export default function NotesPanel({
   }, [node]);
 
   useEffect(() => {
-    if (node && saveState === "saved" && node.data.status !== status) {
-      setStatus(node.data.status);
-    }
+    if (node && saveState === "saved" && node.data.status !== status) setStatus(node.data.status);
   }, [node?.data?.status]);
 
   useEffect(() => {
-    if (node && (node.data.nodeStyle || "default") !== nodeStyle) {
-      setNodeStyle(node.data.nodeStyle || "default");
-    }
+    if (node && (node.data.nodeStyle || "default") !== nodeStyle) setNodeStyle(node.data.nodeStyle || "default");
   }, [node?.data?.nodeStyle]);
+
+  useEffect(() => {
+    if (node && (node.data.nodeShape || "rect") !== nodeShape) setNodeShape(node.data.nodeShape || "rect");
+  }, [node?.data?.nodeShape]);
+
+  useEffect(() => {
+    if (node && (node.data.nodeColor || "") !== nodeColor) setNodeColor(node.data.nodeColor || "");
+  }, [node?.data?.nodeColor]);
 
   useEffect(() => {
     return () => {
@@ -182,7 +192,6 @@ export default function NotesPanel({
         </div>
       )}
 
-      {/* Header */}
       <div className="flex items-start gap-2.5 border-b border-white/[0.06] px-4 py-3">
         <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/10 bg-[#151A27] text-cyan-300">
           <FileText size={16} />
@@ -209,7 +218,6 @@ export default function NotesPanel({
         </button>
       </div>
 
-      {/* Status Selector Pills */}
       <div className="border-b border-white/[0.06] px-4 py-2.5">
         <div className="grid grid-cols-3 gap-1.5 rounded-xl border border-white/[0.07] bg-[#090C14] p-1">
           {Object.entries(STATUS).map(([k, v]) => {
@@ -234,13 +242,64 @@ export default function NotesPanel({
         </div>
       </div>
 
-      {/* Scrollable Editor / Preview Body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-        {/* Node Style Selector (remove/flip timeline or switch hub right here) */}
+        {onChangeAppearance && (
+          <div className="mb-3 rounded-xl border border-white/[0.07] bg-[#0A0D15] p-2.5">
+            <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-[var(--mute)]">
+              Shape &amp; Accent Color
+            </span>
+            <div className="grid grid-cols-7 gap-1">
+              {NODE_SHAPES.map((s) => {
+                const active = nodeShape === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    title={`${s.label} — ${s.hint}`}
+                    onClick={() => {
+                      setNodeShape(s.id);
+                      onChangeAppearance(String(node.id), { node_shape: s.id });
+                    }}
+                    className={`grid h-8 place-items-center rounded-lg border transition ${
+                      active
+                        ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
+                        : "border-white/10 bg-[#151A27] text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    <ShapeGlyph shape={s.id} size={15} />
+                  </button>
+                );
+              })}
+            </div>
+            <div className="mt-2 flex items-center justify-between gap-2 pt-1">
+              <span className="font-mono text-[10px] text-[var(--mute)]">Color</span>
+              <div className="flex items-center gap-1.5">
+                {NODE_COLORS.map((col) => (
+                  <button
+                    key={col.id || "auto"}
+                    type="button"
+                    title={col.label}
+                    onClick={() => {
+                      setNodeColor(col.id);
+                      onChangeAppearance(String(node.id), { node_color: col.id });
+                    }}
+                    className="h-4 w-4 rounded-full transition hover:scale-110"
+                    style={{
+                      background: col.swatch,
+                      outline: nodeColor === col.id ? "2px solid white" : "none",
+                      outlineOffset: 1,
+                    }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
         {onChangeStyle && (
           <div className="mb-3">
             <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-[var(--mute)]">
-              Card Style (Timeline / Hub)
+              Flow Style (Timeline / Hub)
             </span>
             <div className="grid grid-cols-4 gap-1 rounded-xl border border-white/[0.07] bg-[#090C14] p-1">
               {NODE_STYLE_OPTIONS.map(([k, lbl]) => {
@@ -283,7 +342,6 @@ export default function NotesPanel({
           />
         </label>
 
-        {/* Multi-Parent Links Section */}
         {onAddParent && (
           <div className="mb-3.5 rounded-xl border border-white/[0.07] bg-[#0A0D15] p-2.5">
             <div className="mb-1.5 flex items-center justify-between">
@@ -345,7 +403,6 @@ export default function NotesPanel({
           </div>
         )}
 
-        {/* Write | Preview + Saved Status */}
         <div className="mb-2.5 flex items-center justify-between gap-2 border-b border-white/[0.06] pb-2">
           <div className="inline-flex rounded-lg border border-white/10 bg-[#090C14] p-0.5 text-xs">
             <button
@@ -376,7 +433,6 @@ export default function NotesPanel({
           </span>
         </div>
 
-        {/* Markdown Editor or On-Demand Preview */}
         {mode === "write" ? (
           <div>
             <div className="mb-1.5 flex flex-wrap items-center gap-1 rounded-lg border border-white/[0.07] bg-[#090C14] px-1.5 py-1 text-xs text-[var(--mute)]">
@@ -393,7 +449,7 @@ export default function NotesPanel({
             </div>
             <textarea
               ref={textareaRef}
-              rows={10}
+              rows={9}
               value={body}
               onChange={(e) => {
                 setBody(e.target.value);
@@ -404,12 +460,11 @@ export default function NotesPanel({
             />
           </div>
         ) : (
-          <div className="min-h-[170px] rounded-xl border border-white/[0.06] bg-[#0A0D15] p-3.5">
+          <div className="min-h-[160px] rounded-xl border border-white/[0.06] bg-[#0A0D15] p-3.5">
             <MarkdownPreview content={body} />
           </div>
         )}
 
-        {/* Resources / Links Section */}
         <div className="mt-4 border-t border-white/[0.07] pt-3.5">
           <div className="mb-2 flex items-center justify-between">
             <h4 className="flex items-center gap-1.5 font-mono text-xs font-semibold uppercase tracking-wider text-[var(--mute)]">
@@ -477,7 +532,6 @@ export default function NotesPanel({
         </div>
       </div>
 
-      {/* Footer */}
       <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] px-4 py-2.5">
         <button
           type="button"

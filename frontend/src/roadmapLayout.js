@@ -1,5 +1,5 @@
 // Zero-dependency Hybrid Graph & Branch Layout Engine
-// Supports Top-Down Tree, Left-to-Right Flow, Vertical Timeline Spine (Right, Left, Alternating L & R), and Radial Hub.
+// Supports Top-Down Tree, Left-to-Right Flow, Vertical Timeline Spine (Right, Left, Alternating L & R, Upward), and Radial Hub.
 
 export function buildTreeFromGraph(nodes, edges) {
   const nodeMap = new Map(nodes.map((n) => [String(n.id), n]));
@@ -78,6 +78,54 @@ export function getDescendants(rootId, edges) {
     }
   }
   return out;
+}
+
+export function pointInPolygon(px, py, polygon) {
+  if (!polygon || polygon.length < 3) return false;
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i][0], yi = polygon[i][1];
+    const xj = polygon[j][0], yj = polygon[j][1];
+    const intersect = yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+export function getNodesInsideBlock(block, topicNodes) {
+  if (!block || block.kind === "polyline") return new Set();
+  const bx = block.position?.x ?? 0;
+  const by = block.position?.y ?? 0;
+  const bw = block.width || 300;
+  const bh = block.height || 220;
+  const inside = new Set();
+
+  for (const n of topicNodes) {
+    const shape = n.data?.nodeShape || "rect";
+    const halfW = shape === "circle" ? 58 : shape === "diamond" ? 82 : 104;
+    const halfH = shape === "circle" ? 58 : shape === "diamond" ? 64 : 44;
+    const cx = (n.position?.x ?? 0) + halfW;
+    const cy = (n.position?.y ?? 0) + halfH;
+
+    if (block.kind === "polygon" && Array.isArray(block.points) && block.points.length >= 3) {
+      if (pointInPolygon(cx - bx, cy - by, block.points)) {
+        inside.add(String(n.id));
+      }
+    } else if (block.kind === "ellipse") {
+      const rx = bw / 2 || 1;
+      const ry = bh / 2 || 1;
+      const nx = (cx - (bx + rx)) / rx;
+      const ny = (cy - (by + ry)) / ry;
+      if (nx * nx + ny * ny <= 1.04) {
+        inside.add(String(n.id));
+      }
+    } else {
+      if (cx >= bx && cx <= bx + bw && cy >= by && cy <= by + bh) {
+        inside.add(String(n.id));
+      }
+    }
+  }
+  return inside;
 }
 
 export function inferHandles(srcNode, tgtNode) {
@@ -186,18 +234,18 @@ export function computeLayout(mode, anchorId, nodes, edges) {
     };
   }
 
-  // direction: "right" | "left" | "both"
-  function layoutSpineSubtree(rootId, startX, startY, direction = "right") {
+  function layoutSpineSubtree(rootId, startX, startY, direction = "right", upward = false) {
     posMap.set(rootId, { x: Math.round(startX), y: Math.round(startY) });
     styleMap.set(rootId, "default");
 
     const placed = new Set([rootId]);
     const kids = (childrenMap.get(rootId) || []).filter((k) => !placed.has(k));
-    let curY = startY + NODE_H + 54;
+    const vSign = upward ? -1 : 1;
+    let curY = startY + vSign * (NODE_H + 54);
 
     function placeSideTree(parentId, baseX, baseY, side) {
       const subKids = (childrenMap.get(parentId) || []).filter((k) => !placed.has(k));
-      if (!subKids.length) return baseY + NODE_H + 28;
+      if (!subKids.length) return baseY + vSign * (NODE_H + 28);
       let y = baseY;
       const stepDelta = side === "left" ? -(NODE_W + 68) : (NODE_W + 68);
       for (const sk of subKids) {
@@ -206,7 +254,7 @@ export function computeLayout(mode, anchorId, nodes, edges) {
         styleMap.set(sk, "default");
         setPairEdge(parentId, sk, side === "left" ? "left" : "right", side === "left" ? "right" : "left", "default");
         const nextY = placeSideTree(sk, baseX + stepDelta, y, side);
-        y = Math.max(nextY, y + NODE_H + 26);
+        y = upward ? Math.min(nextY, y - (NODE_H + 26)) : Math.max(nextY, y + NODE_H + 26);
       }
       return y;
     }
@@ -215,20 +263,18 @@ export function computeLayout(mode, anchorId, nodes, edges) {
       placed.add(k);
       const side = direction === "both" ? (idx % 2 === 0 ? "right" : "left") : direction;
       const isLeft = side === "left";
-      // Symmetrical around the root's center bottom handle (~startX + 100):
-      // Right card left edge at startX + 175 (+75px); Left card right edge at startX - 175 + 200 = startX + 25 (-75px)
       const stepX = isLeft ? startX - 175 : startX + 175;
       posMap.set(k, { x: Math.round(stepX), y: Math.round(curY) });
       styleMap.set(k, isLeft ? "spine-left" : "spine");
-      setPairEdge(rootId, k, "bottom", isLeft ? "right" : "left", "spine");
+      setPairEdge(rootId, k, upward ? "top" : "bottom", isLeft ? "right" : "left", "spine");
       const subBaseX = isLeft ? stepX - (NODE_W + 76) : stepX + (NODE_W + 76);
       const subEnd = placeSideTree(k, subBaseX, curY, side);
-      curY = Math.max(subEnd, curY + NODE_H + 40);
+      curY = upward ? Math.min(subEnd, curY - (NODE_H + 40)) : Math.max(subEnd, curY + NODE_H + 40);
     });
 
     return {
       width: direction === "both" ? 860 : 540,
-      height: curY - startY + 80,
+      height: Math.abs(curY - startY) + 80,
     };
   }
 
@@ -275,9 +321,10 @@ export function computeLayout(mode, anchorId, nodes, edges) {
 
   const runOne = (id, x, y) => {
     if (mode === "flow") return layoutTreeSubtree(id, x, y, true);
-    if (mode === "spine") return layoutSpineSubtree(id, x, y, "right");
-    if (mode === "spine-left") return layoutSpineSubtree(id, x, y, "left");
-    if (mode === "spine-both") return layoutSpineSubtree(id, x, y, "both");
+    if (mode === "spine") return layoutSpineSubtree(id, x, y, "right", false);
+    if (mode === "spine-left") return layoutSpineSubtree(id, x, y, "left", false);
+    if (mode === "spine-both") return layoutSpineSubtree(id, x, y, "both", false);
+    if (mode === "spine-up") return layoutSpineSubtree(id, x, y, "both", true);
     if (mode === "radial") return layoutRadialSubtree(id, x, y);
     return layoutTreeSubtree(id, x, y, false);
   };
@@ -286,8 +333,8 @@ export function computeLayout(mode, anchorId, nodes, edges) {
     const anchor = nodeMap.get(String(anchorId));
     runOne(String(anchorId), anchor.position.x, anchor.position.y);
   } else {
-    let curX = mode === "spine-both" || mode === "spine-left" ? 420 : 120;
-    let curY = 80;
+    let curX = mode === "spine-both" || mode === "spine-left" || mode === "spine-up" ? 420 : 120;
+    let curY = mode === "spine-up" ? 540 : 80;
     for (const r of roots) {
       const box = runOne(r, curX, curY);
       if (mode === "flow") {

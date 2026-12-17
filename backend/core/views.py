@@ -1,4 +1,5 @@
 import hmac
+import json
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.db import transaction
@@ -11,12 +12,19 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from . import backup
-from .models import Technology, Topic, TopicConnection
-from .serializers import (ConnectionSerializer, RegisterSerializer, TechnologySerializer, TopicSerializer)
+from .models import RoadmapBlock, Technology, Topic, TopicConnection
+from .serializers import (
+    ConnectionSerializer,
+    RegisterSerializer,
+    RoadmapBlockSerializer,
+    TechnologySerializer,
+    TopicSerializer,
+)
 
 VALID_HANDLES = {"", "top", "right", "bottom", "left"}
 VALID_EDGE_TYPES = {"default", "bezier", "smoothstep", "straight", "spine"}
 VALID_NODE_STYLES = {"default", "spine", "spine-left", "hub"}
+VALID_NODE_SHAPES = {"rect", "pill", "circle", "hexagon", "diamond", "bevel", "note"}
 VALID_STATUSES = {c[0] for c in Topic.Status.choices}
 
 
@@ -84,8 +92,8 @@ class ReorderTopicsView(TechScoped, APIView):
 
 
 class BulkPositionsView(TechScoped, APIView):
-    """Batch-save node positions, optional node_style, and optional edge handle/style updates
-    in a single request (used by Auto-Layout, Branch Arrange, Shift+Drag subtree, and Undo/Redo)."""
+    """Batch-save node positions, optional node_style/node_shape/node_color, and optional edge handle/style updates
+    in a single atomic request."""
 
     def post(self, request, tech_id):
         tech = self.tech()
@@ -115,6 +123,14 @@ class BulkPositionsView(TechScoped, APIView):
                     if "node_style" in item and item["node_style"] in VALID_NODE_STYLES:
                         obj.node_style = item["node_style"]
                         fields.add("node_style")
+                        changed = True
+                    if "node_shape" in item and item["node_shape"] in VALID_NODE_SHAPES:
+                        obj.node_shape = item["node_shape"]
+                        fields.add("node_shape")
+                        changed = True
+                    if "node_color" in item and item["node_color"] is not None:
+                        obj.node_color = str(item["node_color"])[:16]
+                        fields.add("node_color")
                         changed = True
                     if changed:
                         to_update.append(obj)
@@ -172,6 +188,9 @@ class ImportOutlineView(TechScoped, APIView):
                 node_style = raw.get("node_style", Topic.NodeStyle.DEFAULT)
                 if node_style not in VALID_NODE_STYLES:
                     node_style = Topic.NodeStyle.DEFAULT
+                node_shape = raw.get("node_shape", Topic.NodeShape.RECT)
+                if node_shape not in VALID_NODE_SHAPES:
+                    node_shape = Topic.NodeShape.RECT
                 topic = Topic.objects.create(
                     technology=tech,
                     title=title,
@@ -181,6 +200,7 @@ class ImportOutlineView(TechScoped, APIView):
                     position_x=float(raw.get("position_x", 0)),
                     position_y=float(raw.get("position_y", 0)),
                     node_style=node_style,
+                    node_shape=node_shape,
                     order=base_order + idx,
                 )
                 created_map[str(raw.get("temp_id", idx))] = topic
@@ -226,6 +246,25 @@ class ConnectionViewSet(TechScoped, viewsets.ModelViewSet):
         s.save(technology=self.tech())
 
 
+class BlockViewSet(TechScoped, viewsets.ModelViewSet):
+    serializer_class = RoadmapBlockSerializer
+    http_method_names = ["get", "post", "patch", "delete"]
+
+    def get_queryset(self):
+        return RoadmapBlock.objects.filter(technology=self.tech())
+
+    def perform_create(self, s):
+        s.save(technology=self.tech())
+
+
+def _parse_points(raw_json):
+    try:
+        pts = json.loads(raw_json or "[]")
+        return pts if isinstance(pts, list) else []
+    except Exception:
+        return []
+
+
 class RoadmapView(TechScoped, APIView):
     def get(self, request, tech_id):
         t = self.tech()
@@ -240,6 +279,8 @@ class RoadmapView(TechScoped, APIView):
                     "definition": p.short_definition,
                     "notes": p.detailed_notes,
                     "nodeStyle": p.node_style or "default",
+                    "nodeShape": p.node_shape or "rect",
+                    "nodeColor": p.node_color or "",
                     "order": p.order,
                 },
             }
@@ -261,7 +302,22 @@ class RoadmapView(TechScoped, APIView):
             }
             for c in t.connections.all()
         ]
-        return Response({"nodes": nodes, "edges": edges})
+        blocks = [
+            {
+                "id": str(b.id),
+                "label": b.label or "",
+                "kind": b.kind or "box",
+                "color": b.color or "#38BDF8",
+                "dashed": b.dashed,
+                "fillOpacity": b.fill_opacity,
+                "position": {"x": b.position_x, "y": b.position_y},
+                "width": b.width,
+                "height": b.height,
+                "points": _parse_points(b.points_json),
+            }
+            for b in t.blocks.all()
+        ]
+        return Response({"nodes": nodes, "edges": edges, "blocks": blocks})
 
 
 class BackupTriggerView(APIView):

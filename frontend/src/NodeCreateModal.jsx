@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { AlignLeft, AlignRight, Check, GitBranch, Link2, Search, Share2, X } from "lucide-react";
 import { Modal, STATUS } from "./ui.jsx";
+import { NODE_COLORS, NODE_SHAPES, ShapeGlyph } from "./nodeShapes.jsx";
 
 const STYLES = [
   ["default", "Standard", GitBranch],
@@ -13,6 +14,8 @@ export default function NodeCreateModal({
   nodes,
   initialParentIds = [],
   initialStyle = "default",
+  initialShape = "rect",
+  initialColor = "",
   modalTitle = "",
   onSubmit,
   onClose,
@@ -20,6 +23,8 @@ export default function NodeCreateModal({
   const [title, setTitle] = useState("");
   const [status, setStatus] = useState("TO_LEARN");
   const [nodeStyle, setNodeStyle] = useState(initialStyle || "default");
+  const [nodeShape, setNodeShape] = useState(initialShape || "rect");
+  const [nodeColor, setNodeColor] = useState(initialColor || "");
   const [definition, setDefinition] = useState("");
   const [notes, setNotes] = useState("");
   const [parentIds, setParentIds] = useState(() =>
@@ -49,6 +54,8 @@ export default function NodeCreateModal({
         title: title.trim(),
         status,
         node_style: nodeStyle,
+        node_shape: nodeShape,
+        node_color: nodeColor,
         short_definition: definition.trim(),
         detailed_notes: notes,
         parentIds,
@@ -69,7 +76,7 @@ export default function NodeCreateModal({
             autoFocus
             required
             className="input"
-            placeholder="e.g. Decorators, List Comprehension, JWT Auth..."
+            placeholder="e.g. Reverse Proxy, EX: Nginx, Decorators..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
           />
@@ -101,7 +108,57 @@ export default function NodeCreateModal({
 
         <div>
           <span className="mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
-            Node Style
+            Node Shape
+          </span>
+          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+            {NODE_SHAPES.map((s) => {
+              const active = nodeShape === s.id;
+              return (
+                <button
+                  key={s.id}
+                  type="button"
+                  title={`${s.label} — ${s.hint}`}
+                  onClick={() => setNodeShape(s.id)}
+                  className={`flex flex-col items-center justify-center gap-0.5 rounded-xl border px-1 py-1.5 text-[10px] font-semibold transition ${
+                    active
+                      ? "border-cyan-400 bg-cyan-500/15 text-cyan-200"
+                      : "border-white/10 bg-[#131824] text-slate-300 hover:border-white/25"
+                  }`}
+                >
+                  <ShapeGlyph shape={s.id} size={16} />
+                  <span className="truncate">{s.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-[#0B0E16] px-3 py-2">
+          <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
+            Accent Color
+          </span>
+          <div className="flex items-center gap-2">
+            {NODE_COLORS.map((col) => (
+              <button
+                key={col.id || "auto"}
+                type="button"
+                title={col.label}
+                aria-label={col.label}
+                onClick={() => setNodeColor(col.id)}
+                className="h-5 w-5 rounded-full transition hover:scale-110"
+                style={{
+                  background: col.swatch,
+                  outline: nodeColor === col.id ? "2px solid white" : "none",
+                  outlineOffset: 2,
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div>
+          <span className="mb-1.5 block font-mono text-[10px] font-semibold uppercase tracking-wider text-[var(--mute)]">
+            Flow Style
           </span>
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             {STYLES.map(([k, lbl, Icon]) => {
@@ -172,7 +229,7 @@ export default function NodeCreateModal({
               />
             </div>
 
-            <div className="flex max-h-28 flex-wrap gap-1.5 overflow-y-auto pr-1">
+            <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pr-1">
               {filteredParents.map((n) => {
                 const sid = String(n.id);
                 const on = parentIds.includes(sid);
@@ -217,7 +274,7 @@ export default function NodeCreateModal({
             Notes / Code Snippet (Optional Markdown)
           </span>
           <textarea
-            rows={3}
+            rows={2}
             className="input font-mono !text-xs max-sm:!text-[16px]"
             placeholder="Key points or ```python snippet..."
             value={notes}

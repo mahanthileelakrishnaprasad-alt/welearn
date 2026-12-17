@@ -394,7 +394,7 @@ function Welcome() {
       {/* Center Hero */}
       <main className="relative z-10 mx-auto flex w-full max-w-4xl flex-1 flex-col items-center justify-center px-5 pb-12 pt-4 text-center">
         <div className="rise mb-4 inline-flex items-center gap-2 rounded-full border border-cyan-400/30 bg-cyan-500/10 px-3.5 py-1 font-mono text-[11px] font-semibold uppercase tracking-widest text-cyan-300 backdrop-blur">
-          <Sparkles size={12} /> Personal Learning Studio · v2.3
+          <Sparkles size={12} /> Personal Learning Studio · v2.4
         </div>
 
         <h1 className="rise text-4xl font-extrabold tracking-tight text-white sm:text-6xl" style={{ animationDelay: "50ms" }}>

@@ -20,6 +20,8 @@ urlpatterns = [
     path("technologies/<int:tech_id>/topics/<int:pk>/", v.TopicViewSet.as_view(D)),
     path("technologies/<int:tech_id>/connections/", v.ConnectionViewSet.as_view(L)),
     path("technologies/<int:tech_id>/connections/<int:pk>/", v.ConnectionViewSet.as_view(C_D)),
+    path("technologies/<int:tech_id>/blocks/", v.BlockViewSet.as_view(L)),
+    path("technologies/<int:tech_id>/blocks/<int:pk>/", v.BlockViewSet.as_view(C_D)),
     path("technologies/<int:tech_id>/roadmap/", v.RoadmapView.as_view()),
     path("technologies/<int:tech_id>/roadmap/import/", v.ImportOutlineView.as_view()),
     path("", include(router.urls)),
